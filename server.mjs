@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,8 +10,9 @@ import { fileURLToPath } from 'node:url';
 import { collect } from './lib/process.mjs';
 import { changes, fileDiff } from './lib/diff.mjs';
 import { createAgentTools } from './lib/agent-tools.mjs';
-import { getCatalog, providers, runAgent } from './lib/providers.mjs';
-import { createFile, failure, listFiles, openState, readText, saveText, searchFiles } from './lib/workspaces.mjs';
+import { importSkill, parseMcp } from './lib/integrations.mjs';
+import { getCatalog, getClaudeContext, getProviderUsage, installProviderPlugin, providers, runAgent } from './lib/providers.mjs';
+import { createFile, failure, listFiles, openState, projectPath, readText, saveText, searchFiles, writeAtomic } from './lib/workspaces.mjs';
 import { normalizeLocale, translate } from './ui/i18n.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -36,8 +37,7 @@ function json(response, value, status = 200) {
   response.end(JSON.stringify(value));
 }
 
-async function parseBody(request, limit = 1_600_000) {
-  if (request.headers['content-type']?.split(';')[0] !== 'application/json') throw failure('JSON istek gövdesi gerekiyor.', 415);
+async function readBody(request, limit) {
   if (Number(request.headers['content-length']) > limit) throw failure('İstek boyutu sınırı aşıldı.', 413);
   const chunks = [];
   let size = 0;
@@ -46,8 +46,14 @@ async function parseBody(request, limit = 1_600_000) {
     if (size > limit) throw failure('İstek boyutu sınırı aşıldı.', 413);
     chunks.push(chunk);
   }
+  return Buffer.concat(chunks);
+}
+
+async function parseBody(request, limit = 1_600_000) {
+  if (request.headers['content-type']?.split(';')[0] !== 'application/json') throw failure('JSON istek gövdesi gerekiyor.', 415);
+  const input = await readBody(request, limit);
   try {
-    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const body = JSON.parse(input.toString('utf8'));
     if (!body || Array.isArray(body) || typeof body !== 'object') throw new Error();
     return body;
   } catch { throw failure('Geçersiz istek gövdesi.'); }
@@ -80,18 +86,39 @@ function publicError(error) {
   return [500, 'Yerel işlem başarısız oldu.'];
 }
 
+function validImages(image, photos) {
+  const base64 = (value) => typeof value === 'string' && value.length <= 1_200_000 && /^[A-Za-z0-9+/]+={0,2}$/.test(value);
+  if (image && !base64(image)) return false;
+  if (photos === undefined) return true;
+  return Array.isArray(photos) && photos.length <= 4 && photos.every((item) => item && ['image/png', 'image/jpeg'].includes(item.mimeType) && base64(item.data)) &&
+    (image?.length || 0) + photos.reduce((size, item) => size + item.data.length, 0) <= 1_200_000;
+}
+
 export async function startServer({
   dataDir = defaultDataDir, exampleDir = path.join(here, 'example'), port = 0,
-  runner = runAgent, catalog = getCatalog, folderPicker = pickFolder, desktopTools = {}, preview,
+  runner = runAgent, catalog = getCatalog, usage = getProviderUsage, claudeContext = getClaudeContext, folderPicker = pickFolder,
+  installPlugin = installProviderPlugin, openProjectItem, desktopTools = {}, preview,
 } = {}) {
   const state = await openState(dataDir, exampleDir);
   const token = randomBytes(32).toString('hex');
   const active = new Map();
   const catalogCache = new Map();
+  const usageReports = new Map();
+  const usageReads = new Map();
   const saving = new Set();
   const mcp = new Map();
   let host, origin;
   const getLocale = () => normalizeLocale(state.snapshot().view?.locale);
+  const rememberUsage = (provider, windows, merge = false) => {
+    const existing = new Map((merge ? usageReports.get(provider)?.windows ?? [] : []).map((window) => [window.id, window]));
+    for (const window of windows) {
+      const prior = existing.get(window.id);
+      existing.set(window.id, { ...window, minutes: window.minutes ?? prior?.minutes, resetAt: window.resetAt ?? prior?.resetAt });
+    }
+    const report = { windows: [...existing.values()], updatedAt: Date.now() };
+    usageReports.set(provider, report);
+    return report;
+  };
 
   const server = http.createServer(async (request, response) => {
     const url = new URL(request.url, 'http://127.0.0.1');
@@ -124,8 +151,19 @@ export async function startServer({
       }
       if (request.headers['x-tezgah-token'] !== token) throw failure('Konsey’i başlangıç bağlantısından aç.', 403);
       const query = url.searchParams;
-      if (route === '/api/state' && method === 'GET') return json(response, { ...state.snapshot(), tools: Object.keys(desktopTools), preview: !!preview });
+      if (route === '/api/state' && method === 'GET') return json(response, { ...state.snapshot(), tools: Object.keys(desktopTools), preview: !!preview, fileActions: !!openProjectItem });
       if (route === '/api/workspace' && method === 'GET') return json(response, { workspace: state.workspace(query.get('project')) });
+      if (route === '/api/workspace' && method === 'PUT') {
+        await state.updateWorkspace(query.get('project'), await parseBody(request, 6_000_000));
+        return json(response, { saved: true });
+      }
+      if (route === '/api/team' && method === 'GET') return json(response, { team: state.team(query.get('project'), query.get('team')) });
+      if (route === '/api/branch' && ['GET', 'PUT'].includes(method)) {
+        const key = ['project', 'team', 'agent', 'branch'].map((part) => query.get(part));
+        if (method === 'GET') return json(response, { branch: await state.branch(...key) });
+        await state.saveBranch(...key, await parseBody(request, 6_000_000));
+        return json(response, { saved: true });
+      }
       if (route === '/api/changes' && method === 'GET') return json(response, await changes(state.project(query.get('project'))));
       if (route === '/api/diff' && method === 'GET') return json(response, await fileDiff(state.project(query.get('project')), query.get('file')));
       if (route === '/api/preview' && preview) {
@@ -153,6 +191,51 @@ export async function startServer({
         return json(response, await listFiles(state.project(query.get('project')), query.get('directory') || ''));
       }
       if (route === '/api/files/search' && method === 'GET') return json(response, await searchFiles(state.project(query.get('project')), query.get('q'), locale));
+      if (route === '/api/file/attachment' && method === 'POST') {
+        if (request.headers.origin !== origin) throw failure('Bu yerel adres kullanılamıyor.', 403);
+        if (request.headers['content-type'] !== 'application/octet-stream') throw failure('Geçersiz dosya işlemi.', 415);
+        const project = state.project(query.get('project'));
+        const name = (query.get('name') || 'file').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[ .]+$/, '').slice(-120);
+        const data = await readBody(request, 12_000_000);
+        const directory = path.resolve(dataDir, 'attachments', project.id);
+        await mkdir(directory, { recursive: true });
+        const target = path.join(directory, `${randomUUID()}-${name || 'file'}`);
+        await writeAtomic(target, data);
+        return json(response, { path: target }, 201);
+      }
+      if (route === '/api/integrations' && ['GET', 'POST'].includes(method)) {
+        if (method === 'POST' && request.headers.origin !== origin) throw failure('Bu yerel adres kullanılamıyor.', 403);
+        const body = method === 'POST' ? await parseBody(request, 150_000) : Object.fromEntries(query);
+        const project = state.project(body.project);
+        const { provider } = body;
+        if (!Object.hasOwn(providers, provider)) throw failure('Geçersiz sağlayıcı.');
+        if (method === 'GET') return json(response, { servers: state.mcp(project.id, provider) });
+        if (body.kind === 'mcp') return json(response, { servers: await state.addMcp(project.id, provider, parseMcp(body)) });
+        if (body.kind === 'skill') {
+          const folder = body.browse ? await folderPicker(locale) : body.folder;
+          return json(response, { skill: folder ? await importSkill(project, provider, folder) : null });
+        }
+        if (body.kind === 'plugin') {
+          const { reference } = body;
+          if (typeof reference !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}(?:@[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99})?$/.test(reference) ||
+              (provider !== 'antigravity' && !reference.includes('@'))) throw failure('Geçerli bir eklenti adı gir.');
+          try { return json(response, await installPlugin(provider, project.root, reference)); }
+          catch (error) {
+            if (error.code === 'ENOENT' || error.message.includes('ENOENT')) throw failure('Sağlayıcının komut satırı aracı bulunamadı.', 404);
+            throw failure(error.message);
+          }
+        }
+        throw failure('Geçersiz entegrasyon işlemi.');
+      }
+      if (route === '/api/file/open' && method === 'POST' && openProjectItem) {
+        if (request.headers.origin !== origin) throw failure('Bu yerel adres kullanılamıyor.', 403);
+        const { project, file, action } = await parseBody(request);
+        if (!['open', 'reveal'].includes(action) || typeof file !== 'string' || !file) throw failure('Geçersiz dosya işlemi.');
+        const target = await projectPath(state.project(project), file);
+        const error = await openProjectItem(target, action);
+        if (error) throw failure(error);
+        return json(response, { opened: true });
+      }
       if (route === '/api/file' && method === 'GET') {
         return json(response, await readText(state.project(query.get('project')), query.get('file')));
       }
@@ -176,9 +259,37 @@ export async function startServer({
         }
         return json(response, await catalogCache.get(provider));
       }
+      if (route === '/api/usage' && method === 'GET') {
+        const provider = query.get('provider');
+        if (!Object.hasOwn(providers, provider)) throw failure('Geçersiz sağlayıcı.');
+        const cached = usageReports.get(provider);
+        if (cached && query.get('refresh') !== '1' && Date.now() - cached.updatedAt < 60_000) return json(response, cached);
+        if (!usageReads.has(provider)) usageReads.set(provider, usage(provider, state.project('demo').root)
+          .then((windows) => rememberUsage(provider, windows))
+          .catch(() => usageReports.get(provider) ?? { windows: [] })
+          .finally(() => usageReads.delete(provider)));
+        return json(response, await usageReads.get(provider));
+      }
+      if (route === '/api/context/claude' && method === 'GET') {
+        const session = query.get('session');
+        const model = query.get('model') ?? '';
+        if (!session || !/^[\w.-]{1,200}$/.test(session) || model.length > 300) throw failure('Geçersiz ajan ayarı veya mesaj.');
+        const cwd = state.project(query.get('project')).root;
+        return json(response, { context: await claudeContext(cwd, session, model).catch(() => null) });
+      }
       if (route === '/api/turn/cancel' && method === 'POST') {
         const { id } = await parseBody(request);
         active.get(id)?.abort();
+        return json(response, { ok: true });
+      }
+      if (route === '/api/turn/steer' && method === 'POST') {
+        const { id, turn, text, image, photos, messageId } = await parseBody(request);
+        if (typeof text !== 'string' || !text.trim() || text.length > 110_000 ||
+            typeof messageId !== 'string' || !/^[\w-]{1,100}$/.test(messageId) ||
+            !validImages(image, photos)) throw failure('Geçersiz ajan ayarı veya mesaj.');
+        const entry = active.get(id);
+        if (!entry || !turn || entry.turn !== turn || !entry.steer) throw failure('Bu tur yönlendirmeye açık değil.', 409);
+        await entry.steer({ text, image, photos, messageId });
         return json(response, { ok: true });
       }
       if (route === '/api/turn/reply' && method === 'POST') {
@@ -189,12 +300,14 @@ export async function startServer({
         return json(response, { ok: true });
       }
       if (route === '/api/turn' && method === 'POST') {
-        const { id, provider, project, prompt, model, effort, mode, resume, options, image, goal, resumeGoal } = await parseBody(request);
+        const { id, turn, provider, project, prompt, model, effort, mode, resume, options, image, photos, goal, resumeGoal, fork, fallbackHistory } = await parseBody(request);
         if (!/^[\w-]{1,100}$/.test(id) || !Object.hasOwn(providers, provider) || typeof prompt !== 'string' || !prompt.trim() || prompt.length > 110_000 ||
             typeof model !== 'string' || model.length > 300 || typeof effort !== 'string' || !/^(|none|minimal|low|medium|high|xhigh|max)$/.test(effort) ||
             !['plan', 'code'].includes(mode) || (resume && (typeof resume !== 'string' || !/^[\w.-]{1,200}$/.test(resume)))) throw failure('Geçersiz ajan ayarı veya mesaj.');
-        if ((image && (typeof image !== 'string' || image.length > 1_200_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(image))) ||
+        if (!validImages(image, photos) ||
             (goal !== undefined && (typeof goal !== 'string' || goal.length > 4000))) throw failure('Geçersiz çizim veya görev hedefi.');
+        if (fork && (provider !== 'codex' || resume || ![fork.threadId, fork.lastTurnId].every((value) => typeof value === 'string' && /^[\w.-]{1,200}$/.test(value)) ||
+          (fallbackHistory !== undefined && (typeof fallbackHistory !== 'string' || fallbackHistory.length > 16_000)))) throw failure('Geçersiz sohbet dalı.');
         const permissions = ['ask', 'auto', 'full'].includes(options?.permissions) ? options.permissions : 'ask';
         const team = [];
         const workerIds = new Set([id]);
@@ -212,6 +325,7 @@ export async function startServer({
           chrome: mode === 'code' && provider === 'claude' && options?.chrome === true,
           chromeTab: mode === 'code' && typeof options?.chromeTab === 'string' && /^[a-z0-9_-]{1,128}$/i.test(options.chromeTab) ? options.chromeTab : '',
           workers: team,
+          externalMcp: state.mcp(project, provider),
         };
         if (active.has(id)) throw failure('Bu ajan zaten çalışıyor.', 409);
         if (active.size >= 12) throw failure('Aynı anda en fazla 12 ajan çalışabilir.', 409);
@@ -222,14 +336,23 @@ export async function startServer({
         const done = new Promise((resolve) => { settle = resolve; });
         const abort = () => {
           controller.abort();
+          entry.steer = null;
           for (const reply of approvals.values()) reply(false);
         };
-        active.set(id, { abort, approvals, done });
+        const entry = { turn, abort, approvals, done, steer: null };
+        active.set(id, entry);
         response.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' });
         response.flushHeaders();
         response.on('close', abort);
         const ping = setInterval(() => { if (!response.destroyed) response.write('\n'); }, 15_000);
-        const emit = (type, payload) => { if (!response.destroyed) response.write(`${JSON.stringify({ type, ...payload })}\n`); };
+        const emit = (type, payload) => {
+          const data = type === 'limits' ? rememberUsage(provider, payload.windows, true) : payload;
+          if (!response.destroyed) response.write(`${JSON.stringify({ type, ...data })}\n`);
+        };
+        const setSteer = (handler) => {
+          entry.steer = handler && !controller.signal.aborted ? handler : null;
+          emit('steering', { ready: !!entry.steer });
+        };
         const awaitReply = (type, details) => new Promise((resolve) => {
           if (controller.signal.aborted) { resolve(false); return; }
           const requestId = randomUUID();
@@ -242,7 +365,7 @@ export async function startServer({
         const endpoint = createAgentTools({ options: settings, desktopTools, ask, delegate, signal: controller.signal, id, locale, permissionPrompt: provider === 'claude' && mode === 'code' && permissions !== 'full' });
         if (endpoint) mcp.set(mcpRoute, endpoint);
         try {
-          const status = await runner({ cwd, provider, prompt, model, effort, mode, resume, emit, ask, signal: controller.signal, settings, image, goal, resumeGoal: resumeGoal === true, locale, mcpUrl: endpoint ? `${origin}${mcpRoute}` : '' });
+          const status = await runner({ cwd, provider, prompt, model, effort, mode, resume, fork, fallbackHistory, emit, ask, setSteer, signal: controller.signal, settings, image, photos, goal, resumeGoal: resumeGoal === true, locale, mcpUrl: endpoint ? `${origin}${mcpRoute}` : '' });
           emit('done', { status });
         } catch (error) {
           emit('error', { message: translate(locale, error.message) });

@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { app, BrowserWindow, dialog, Menu } from 'electron';
+import { app, BrowserWindow, dialog, Menu, shell } from 'electron';
 import { startServer } from './server.mjs';
 import { createDesktopTools } from './lib/electron-tools.mjs';
 import { createPreview } from './lib/preview.mjs';
@@ -69,6 +69,10 @@ async function open() {
   Menu.setApplicationMenu(null);
   local = await startServer({
     folderPicker: pickFolder,
+    async openProjectItem(file, action) {
+      if (action === 'reveal') shell.showItemInFolder(file);
+      else return shell.openPath(file);
+    },
     desktopTools: desktopTools.handlers,
     preview,
     exampleDir: app.isPackaged ? path.join(process.resourcesPath, 'example') : undefined,

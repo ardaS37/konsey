@@ -8,8 +8,10 @@ const paths = {
   down: '<path d="m6 9 6 6 6-6"/>', right: '<path d="m9 6 6 6-6 6"/>', arrow: '<path d="M5 12h14m-6-6 6 6-6 6"/>',
   arrowLeft: '<path d="M19 12H5m6-6-6 6 6 6"/>',
   arrowUp: '<path d="M12 19V5M5 12l7-7 7 7"/>', corner: '<path d="M6 17 17 6M8 6h9v9"/>',
+  steer: '<path d="M5 17h6a4 4 0 0 0 4-4V5m-4 4 4-4 4 4"/>',
   folder: '<path d="M3 7.4V6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
   file: '<path d="M7 3h7l4 4v12a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm7 0v5h4"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m4 17 5-5 3 3 3-4 5 6"/>',
   filePlus: '<path d="M7 3h7l4 4v12a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm7 0v5h4m-9 7h5m-2.5-2.5v5"/>',
   markdown: '<path d="M4 5h16v14H4zM7 15V9l3 3 3-3v6m3-2 2 2m0 0 2-2"/>',
   code: '<path d="m8 6-6 6 6 6m8-12 6 6-6 6m-2-15-4 18"/>',
@@ -38,6 +40,7 @@ const paths = {
   square: '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>',
   circle: '<circle cx="12" cy="12" r="7"/>', clock: '<circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/>',
   orchestrator: '<path d="m12 2 3.5 3.5L12 9 8.5 5.5 12 2ZM12 9v7M4 16v-3h16v3"/><circle cx="4" cy="19" r="2.25"/><circle cx="12" cy="19" r="2.25"/><circle cx="20" cy="19" r="2.25"/>',
+  branch: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="6" r="2"/><path d="M6 7v10m0-4h6a6 6 0 0 0 6-5"/>',
 };
 
 function icon(name) {
@@ -76,31 +79,49 @@ const effortLabels = { '': 'Otomatik', none: 'Yok', minimal: 'Asgari', low: 'Dü
 const statusLabels = { ready: 'CLI bağlı', login: 'Oturum açılmalı', missing: 'CLI bulunamadı', unknown: 'Durum doğrulanamadı', loading: 'Kontrol ediliyor' };
 const approvalLabels = { ask: 'Onay iste', auto: 'Benim için onayla', full: 'Tam erişim' };
 const goalLabels = { active: 'Etkin', paused: 'Duraklatıldı', blocked: 'Beklemede', complete: 'Tamamlandı', usageLimited: 'Kullanım sınırı', budgetLimited: 'Bütçe sınırı' };
+const stageLabels = {
+  connecting: 'Sağlayıcıya bağlanılıyor…',
+  opening: 'Oturum açılıyor…',
+  resuming: 'Önceki oturum açılıyor…',
+  forking: 'Sohbet dalı hazırlanıyor…',
+  configuring: 'Oturum ayarları uygulanıyor…',
+  sending: 'Mesaj gönderiliyor…',
+  waiting: 'Modelin yanıtı bekleniyor…',
+  thinking: 'Model düşünüyor…',
+};
 const maxPanels = 8;
 const modelProfiles = new Map();
 const palettes = { dark: 'True Dark', konsey: 'Konsey', darcula: 'Darcula', dracula: 'Dracula', nord: 'Nord', graphite: 'Grafit', amber: 'Kehribar', blue: 'Gece mavisi', green: 'Fosfor' };
 let appearance = { mode: 'terminal', palettes: { terminal: 'dark', standard: 'graphite' } };
 let availableTools = [];
 const catalogs = {};
+const usageReports = new Map();
+const usageReads = new Map();
+const contextReads = new WeakMap();
 const tabs = new Map();
 const layouts = new Map();
 const busy = new Map();
 const workspaceCache = new Map();
+const workspaceSaveTimers = new Map();
+const branchCache = new WeakMap();
 const treeCache = new Map();
 const expanded = new Set(['demo:src']);
-let agents = [], queuedHandoffs = new Map(), orchestration = { leaderId: '', workerIds: [], jobs: [] };
+let agents = [], messageQueues = new Map(), orchestration = { leaderId: '', workerIds: [], jobs: [] };
+let teamId = 'default', teamList = [], teamCache = new Map();
 let switchingProject = false;
 let projects = [], selectedId, activeFile, editorProject = 'demo', viewMode = 'single', editorVisible = innerWidth > 655, width = 46;
 let rightPanel = 'editor';
 let inspector;
 let searchTimer;
 let searchVersion = 0;
-let toastTimer, saveTimer, stateWrites = Promise.resolve(), popAnchor, popRender;
+let toastTimer, saveTimer, stateWrites = Promise.resolve(), popAnchor, popRender, popPoint;
+let fileActions = false;
 
 async function request(route, { method = 'GET', body, raw = false, keepalive = false, signal } = {}) {
   const headers = { 'X-Tezgah-Token': token, 'X-Tezgah-Locale': getLocale() };
-  if (body != null) headers['Content-Type'] = 'application/json';
-  const response = await fetch(`/api/${route}`, { method, headers, body: body == null ? undefined : JSON.stringify(body), keepalive, signal });
+  const binary = body instanceof Blob;
+  if (body != null) headers['Content-Type'] = binary ? 'application/octet-stream' : 'application/json';
+  const response = await fetch(`/api/${route}`, { method, headers, body: binary ? body : body == null ? undefined : JSON.stringify(body), keepalive, signal });
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
     throw Object.assign(new Error(error.error || t('Yerel bağlantı kurulamadı.')), { status: response.status });
@@ -122,11 +143,15 @@ const modelKey = (agent) => JSON.stringify([agent.provider, agent.model]);
 const profile = (agent) => ({ permissions: 'ask', ...modelProfiles.get(modelKey(agent)) });
 const activeEffort = (agent) => profile(agent).effort ?? agent.effort;
 const activeMode = (agent) => profile(agent).mode ?? agent.mode;
+const activeBranch = (agent) => agent?.branchId || 'main';
 const supportsFastMode = (agent) => catalogModel(agent)?.supportsFastMode === true;
 const fastModeOn = (agent) => supportsFastMode(agent) && profile(agent).fastMode === true;
-const pendingFolder = (agent) => !agent.projectOverride && agent.project !== editorProject;
-const canSend = (agent) => !!(agent.draft.trim() || agent.image || (agent.goal && (agent.goal !== agent.sentGoal || agent.resumeGoal)));
-const handoffTarget = (agent) => JSON.stringify([agent.project, agent.provider, agent.model, activeMode(agent), activeEffort(agent), profile(agent)]);
+const pendingFolder = (agent, project = editorProject) => !agent.projectOverride && agent.project !== project;
+const hasVisuals = (entry) => !!(entry?.image || entry?.photos?.length);
+const itemLabels = (entry) => [...(entry.attachments ?? []).map((item) => item.file), ...(entry.photos ?? []).map((item) => item.name), ...(entry.image ? [t('Çizim')] : [])];
+const canSend = (agent) => !agent.attaching && !!(agent.draft.trim() || agent.attachments?.length || hasVisuals(agent) || (agent.goal && (agent.goal !== agent.sentGoal || agent.resumeGoal)));
+const handoffTarget = (agent) => JSON.stringify([agent.project, agent.provider, agent.model, activeMode(agent), activeEffort(agent), profile(agent),
+  ...(activeBranch(agent) === 'main' ? [] : [activeBranch(agent)])]);
 
 function saveModelOption(agent, key, value) {
   const id = modelKey(agent);
@@ -142,7 +167,7 @@ function freshAgent(provider, project, name) {
 }
 
 function resetAgentContext(agent) {
-  Object.assign(agent, { resume: '', attachments: [], image: '', chromeTab: null, sentGoal: '', goalStatus: '', resumeGoal: false });
+  Object.assign(agent, { resume: '', forkFrom: null, contextUsage: null, attachments: [], image: '', photos: [], chromeTab: null, sentGoal: '', goalStatus: '', resumeGoal: false });
 }
 
 function setAgentProject(agent, project) {
@@ -170,21 +195,35 @@ function readWorkspace(snapshot, project) {
   const team = snapshot?.orchestration;
   const leaderId = ids.has(team?.leaderId) ? team.leaderId : '';
   const mode = snapshot?.viewMode === 'orchestrator' && leaderId ? 'orchestrator' : snapshot?.viewMode === 'split' ? 'split' : 'single';
-  const handoffs = Array.isArray(snapshot?.queuedHandoffs) ? snapshot.queuedHandoffs : [];
+  const queues = Array.isArray(snapshot?.messageQueues) ? snapshot.messageQueues :
+    (Array.isArray(snapshot?.queuedHandoffs) ? snapshot.queuedHandoffs : []).flatMap((entry) =>
+      Array.isArray(entry) && entry[1] ? [[entry[0], [{ ...entry[1], id: crypto.randomUUID() }]]] : []);
   return {
     agents: items,
     selectedId: mode === 'orchestrator' ? leaderId : ids.has(snapshot?.selectedId) ? snapshot.selectedId : items[0]?.id,
     viewMode: mode,
-    queuedHandoffs: new Map(handoffs.filter((entry) => Array.isArray(entry) && ids.has(entry[0]) && entry[1])),
+    messageQueues: new Map(queues.filter((entry) => Array.isArray(entry) && ids.has(entry[0]) && Array.isArray(entry[1]) && entry[1].length)),
     orchestration: {
       leaderId,
       workerIds: (Array.isArray(team?.workerIds) ? team.workerIds : []).filter((id) => id !== leaderId && ids.has(id)).slice(0, 7),
-      jobs: (Array.isArray(team?.jobs) ? team.jobs : []).slice(-24).map((job) => ({ ...job, status: job.status === 'running' ? 'interrupted' : job.status })),
+      jobs: (Array.isArray(team?.jobs) ? team.jobs : []).slice(-24).map((job) => ({ ...job, status: workingJob(job) ? (job.nativeId ? 'unknown' : 'interrupted') : job.status })),
     },
     rightPanel: snapshot?.rightPanel || 'editor',
     activeFile: snapshot?.activeFile,
   };
 }
+
+function readProjectWorkspace(snapshot, project) {
+  const groups = Array.isArray(snapshot?.teamList) ? snapshot.teamList : [];
+  return {
+    ...readWorkspace(snapshot, project),
+    teamId: snapshot?.teamId || 'default',
+    teamList: groups.length ? groups : [{ id: 'default', name: '', collapsed: false }],
+    teamCache: new Map(),
+  };
+}
+
+const teamName = (team) => team?.name || t('Ana ekip');
 
 function toast(message) {
   clearTimeout(toastTimer);
@@ -193,26 +232,59 @@ function toast(message) {
   toastTimer = setTimeout(() => { $('toast').hidden = true; }, 4200);
 }
 
+function currentWorkspace() {
+  return { id: editorProject, agents, selectedId, viewMode, orchestration, messageQueues, teamId, teamList, teamCache, rightPanel, activeFile: openTab()?.file };
+}
+
+const workspaceVisible = (workspace) => workspace.id === editorProject && workspace.teamId === teamId;
+const liveWorkspace = (workspace) => workspaceVisible(workspace) ? currentWorkspace() : workspaceCache.get(workspace.id) ?? workspace;
+const workspaceAgent = (workspace, id) => liveWorkspace(workspace).agents.find((agent) => agent.id === id);
+
+function workspaceSnapshot(workspace) {
+  const { selectedId, viewMode, rightPanel, activeFile, teamId, teamList, orchestration } = workspace;
+  return {
+    agents: workspace.agents.map(({ id, name, provider, project, projectOverride, model, modelName, effort, mode, messages, draft, resume, transferHistory, goal, sentGoal, goalStatus, branchId, branches, forkFrom, contextUsage }) => ({
+      id, name, provider, project, projectOverride, model, modelName, effort, mode, draft: draft.slice(0, 60_000), resume, transferHistory, branchId, branches, forkFrom,
+      goal, sentGoal, goalStatus, contextUsage, messages: storedMessages(messages),
+    })),
+    selectedId, viewMode, rightPanel, activeFile, teamId, teamList: teamList.map((team) => ({ ...team })), messageQueues: [...workspace.messageQueues],
+    orchestration: { leaderId: orchestration.leaderId, workerIds: orchestration.workerIds, jobs: orchestration.jobs.slice(-24).map(({ done, ...job }) => job) },
+  };
+}
+
+function storeView(route, snapshot) {
+  stateWrites = stateWrites.then(async () => {
+    try { await request(route, { method: 'PUT', body: snapshot }); return true; }
+    catch { $('status-message').textContent = t('Çalışma görünümü kaydedilemedi'); return false; }
+  });
+  return stateWrites;
+}
+
 function saveView(immediately = false) {
   clearTimeout(saveTimer);
-  const write = () => {
-    const snapshot = {
-      agents: agents.map(({ id, name, provider, project, projectOverride, model, modelName, effort, mode, messages, draft, resume, transferHistory, goal, sentGoal, goalStatus }) => ({
-        id, name, provider, project, projectOverride, model, modelName, effort, mode, draft: draft.slice(0, 60_000), resume, transferHistory,
-        goal, sentGoal, goalStatus, messages: messages.slice(-20).map((entry) => ({ ...entry, text: entry.text?.slice(0, 9000), approval: undefined })),
-      })),
-      modelProfiles: [...modelProfiles], appearance, locale: getLocale(), selectedId, editorProject, viewMode, rightPanel, editorVisible, width, activeFile: openTab()?.file,
-      queuedHandoffs: [...queuedHandoffs],
-      orchestration: { leaderId: orchestration.leaderId, workerIds: orchestration.workerIds, jobs: orchestration.jobs.slice(-24).map(({ done, ...job }) => job) },
-    };
-    stateWrites = stateWrites.then(async () => {
-      try { await request('state', { method: 'PUT', body: snapshot }); return true; }
-      catch { $('status-message').textContent = t('Çalışma görünümü kaydedilemedi'); return false; }
-    });
-    return stateWrites;
-  };
+  const write = () => storeView('state', { ...workspaceSnapshot(currentWorkspace()), modelProfiles: [...modelProfiles], appearance, locale: getLocale(), editorProject, editorVisible, width });
   if (immediately) return write();
   else saveTimer = setTimeout(write, 350);
+}
+
+function saveRunWorkspace(workspace, immediately = false) {
+  clearTimeout(workspaceSaveTimers.get(workspace.id));
+  workspaceSaveTimers.delete(workspace.id);
+  if (workspaceVisible(workspace)) return saveView(immediately);
+  const write = () => {
+    workspaceSaveTimers.delete(workspace.id);
+    if (workspaceVisible(workspace)) return;
+    return storeView(query('workspace', { project: workspace.id }), workspaceSnapshot(liveWorkspace(workspace)));
+  };
+  if (immediately) return write();
+  workspaceSaveTimers.set(workspace.id, setTimeout(write, 350));
+}
+
+function storedMessages(messages) {
+  return messages.slice(-20).map(({ replayInput, approval, ...entry }) => ({
+    ...entry, text: entry.text?.slice(0, 9000), promptText: entry.promptText?.slice(0, 9000),
+    ...(entry.role === 'user' && (entry.text?.length > 9000 || entry.promptText?.length > 9000) ? { truncatedInput: true } : {}),
+  }));
 }
 
 function fileIcon(file) {
@@ -235,14 +307,17 @@ function renderGlobal() {
   $('agent-list').inert = switchingProject;
   document.querySelector('.connection-dot').classList.toggle('ok', Object.values(catalogs).some((entry) => entry.status === 'ready'));
   const project = projectOf(editorProject);
-  $('workspace-button').replaceChildren(icon('folder'), el('strong', '', project?.name || t('Proje aç')), icon('down'));
+  const background = new Set([...busy.values()].filter((run) => run.workspace.id !== editorProject).map((run) => run.workspace.id)).size;
+  const backgroundCount = background ? el('small', 'project-activity', t('{count} arka planda', { count: background })) : null;
+  $('workspace-button').replaceChildren(...[icon('folder'), el('strong', '', project?.name || t('Proje aç')), backgroundCount, icon('down')].filter(Boolean));
   $('workspace-button').title = project?.root || t('Proje aç');
   $('tree-project').replaceChildren(icon('folder'), el('span', '', project?.name || t('Proje seçilmedi')));
   $('status-project').replaceChildren(icon('folder'), el('span', '', project?.name || 'Konsey'));
-  const running = busy.size;
+  const currentRuns = [...busy.values()].filter((run) => run.workspace.id === editorProject);
+  const running = currentRuns.length;
   $('running-count').hidden = running === 0;
   $('running-count').textContent = t('{count} çalışıyor', { count: running });
-  const projectsRunning = [...busy.values()].map((item) => item.project);
+  const projectsRunning = currentRuns.map((item) => item.project);
   const shared = projectsRunning.find((id, index) => projectsRunning.indexOf(id) !== index);
   $('status-message').textContent = switchingProject ? t('Proje değiştiriliyor…')
     : shared ? t('{project} · Ortak klasörde paralel çalışma', { project: projectOf(shared)?.name || t('Proje') })
@@ -255,6 +330,7 @@ function renderGlobal() {
     row.onclick = () => selectAgent(agent, true);
     return row;
   }));
+  renderTeams();
   renderWorkerMonitor();
 }
 
@@ -334,6 +410,8 @@ function workerTeamDialog() {
   });
 }
 
+const workingJob = (job) => ['running', 'waiting'].includes(job.status);
+
 function renderWorkerMonitor() {
   const viewing = viewMode === 'orchestrator';
   $('orchestration-toolbar').hidden = !viewing;
@@ -349,31 +427,38 @@ function renderWorkerMonitor() {
   select.disabled = !!leader && busy.has(leader.id);
   $('orchestrator-team').disabled = !leader || busy.has(leader.id);
   const focused = monitor.contains(document.activeElement) ? document.activeElement : null;
-  const jobs = orchestration.jobs.filter((job) => job.leaderId === leader?.id);
-  const recent = [...jobs.filter((job) => job.status === 'running').reverse(), ...jobs.filter((job) => job.status !== 'running').slice(-12).reverse()];
-  const statuses = { running: 'Çalışıyor', completed: 'Tamamlandı', failed: 'Başarısız', cancelled: 'Durduruldu', interrupted: 'Yarım kaldı' };
+  const jobs = orchestration.jobs.filter((job) => job.leaderId === leader?.id && (job.branchId || 'main') === activeBranch(leader));
+  const recent = [...jobs.filter(workingJob).reverse(), ...jobs.filter((job) => !workingJob(job)).slice(-12).reverse()];
+  const statuses = { running: 'Çalışıyor', completed: 'Tamamlandı', failed: 'Başarısız', cancelled: 'Durduruldu', interrupted: 'Yarım kaldı', idle: 'Boşta', waiting: 'İşlem bekliyor', unknown: 'Durum alınamadı' };
   const current = new Map([...monitor.querySelectorAll('.worker-job')].map((row) => [row.dataset.job, row]));
   const rows = recent.map((job) => {
-    const worker = agentOf(job.workerId);
-    const active = busy.get(job.workerId);
-    const run = job.status === 'running' && active?.jobId === job.id ? active : null;
-    const approvals = worker && run ? [...run.approvals.values()].map((event) => {
+    const worker = agentOf(job.sourceAgentId || job.workerId);
+    const active = busy.get(worker?.id);
+    const run = (job.nativeId ? active?.nativeJobs.get(job.nativeId) === job : active?.jobId === job.id) ? active : null;
+    const approvals = worker && run ? [...run.approvals.values()].filter((event) => job.nativeId ? event.nativeId === job.nativeId :
+      !run.nativeJobs.has(event.nativeId)).map((event) => {
       event.monitorCard ??= approvalCard(worker, event);
       return event.monitorCard;
     }) : [];
-    const partial = run && [...run.outputs.values()].at(-1)?.text;
-    const result = job.result || (job.status === 'running' ? partial || run?.activity : '');
+    const partial = !job.nativeId && run && [...run.outputs.values()].at(-1)?.text;
+    const result = job.result || (!job.nativeId && workingJob(job) ? partial || run?.activity : '');
     let row = current.get(job.id);
     if (!row) {
       const view = button('icon-button small', '', icon('corner'));
-      const identity = el('div', 'worker-identity', el('strong', '', job.workerName), job.projectName ? el('span', '', job.projectName) : null);
+      const source = [job.nativeId && t('Alt ajan'), job.projectName].filter(Boolean).join(' · ');
+      const identity = el('div', 'worker-identity', el('strong'), source ? el('span', '', source) : null);
       row = el('article', 'worker-job', el('header', '', providerIcon(job.provider), identity, el('small'), view),
-        el('div', 'worker-approvals'), el('div', 'worker-task', job.prompt), el('div', 'worker-result'));
+        el('div', 'worker-approvals'), el('div', 'worker-task'), el('div', 'worker-result'));
       row.dataset.job = job.id;
     }
     row.className = `worker-job ${job.status}`;
-    row.querySelector('header > small').textContent = t(approvals.length ? 'Onay bekliyor' : statuses[job.status]);
+    row.querySelector('.worker-identity strong').textContent = job.workerName || providers[job.provider].name;
+    const task = row.querySelector('.worker-task');
+    task.hidden = !job.prompt;
+    task.textContent = job.prompt || '';
+    row.querySelector('header > small').textContent = t(approvals.length ? (approvals.every((event) => event.kind === 'input') ? 'Yanıt bekleniyor…' : 'Onay bekliyor') : statuses[job.status]);
     const view = row.querySelector('header > button');
+    view.hidden = !!job.nativeId;
     view.title = t('Ajan sohbetini aç');
     view.setAttribute('aria-label', view.title);
     view.disabled = !worker;
@@ -403,35 +488,61 @@ function jobResult(job) {
   return { worker_id: job.workerId, job_id: job.id, status: job.status, ...(job.result ? { result: job.result } : {}) };
 }
 
+function rememberWorkerJob(job, jobs) {
+  jobs.push(job);
+  if (jobs.length > 48) {
+    const oldestFinished = jobs.findIndex((entry) => !workingJob(entry));
+    if (oldestFinished !== -1) jobs.splice(oldestFinished, 1);
+  }
+}
+
+function updateNativeWorker(agent, run, event) {
+  const { leaderId, branchId } = run.nativeScope;
+  const jobs = liveWorkspace(run.workspace).orchestration.jobs;
+  let job = run.nativeJobs.get(event.id);
+  if (!job) {
+    job = jobs.find((entry) => entry.leaderId === leaderId && entry.branchId === branchId &&
+      entry.sourceAgentId === agent.id && entry.nativeId === event.id);
+    if (!job) {
+      job = { id: crypto.randomUUID(), leaderId, branchId, sourceAgentId: agent.id, nativeId: event.id,
+        provider: agent.provider, projectName: projectOf(run.project)?.name, status: 'running' };
+      rememberWorkerJob(job, jobs);
+    }
+    run.nativeJobs.set(event.id, job);
+  }
+  if (typeof event.name === 'string' && event.name) job.workerName = event.name.slice(0, 100);
+  if (typeof event.prompt === 'string' && event.prompt) job.prompt = event.prompt.slice(0, 500);
+  if (typeof event.result === 'string') job.result = event.result.slice(0, 360);
+  if (event.status) job.status = event.status;
+  run.nativeChanged = true;
+  saveRunWorkspace(run.workspace);
+}
+
 async function handleWorkerRequest(leader, run, event) {
   let values = [];
   if (run.stopRequested || busy.get(leader.id) !== run) return;
   if (event.operation === 'start') {
     values = event.tasks.map((task) => {
-      const worker = agentOf(task.id);
+      const worker = workspaceAgent(run.workspace, task.id);
       const selectedWorker = run.team.find((entry) => entry.id === task.id);
-      if (!worker || !selectedWorker || selectedWorker.configuration !== handoffTarget(worker)) {
+      if (!worker || worker.branchSwitching || !selectedWorker || selectedWorker.configuration !== handoffTarget(worker)) {
         return { worker_id: task.id, status: 'unavailable', result: t('Görev gönderme yetkisi yok.') };
       }
       if (busy.has(worker.id)) return { worker_id: task.id, status: 'busy' };
-      const job = { id: crypto.randomUUID(), leaderId: leader.id, workerId: worker.id, workerName: worker.name, provider: worker.provider, projectName: projectOf(worker.project)?.name, prompt: task.prompt.slice(0, 500), status: 'running' };
+      const job = { id: crypto.randomUUID(), leaderId: leader.id, branchId: activeBranch(leader), workerId: worker.id, workerName: worker.name, provider: worker.provider, projectName: projectOf(worker.project)?.name, prompt: task.prompt.slice(0, 500), status: 'running' };
       run.jobs.push(job);
-      orchestration.jobs.push(job);
-      if (orchestration.jobs.length > 48) {
-        const oldestFinished = orchestration.jobs.findIndex((entry) => entry.status !== 'running');
-        if (oldestFinished !== -1) orchestration.jobs.splice(oldestFinished, 1);
-      }
+      rememberWorkerJob(job, liveWorkspace(run.workspace).orchestration.jobs);
       const text = t('{agent} tarafından verilen görev:\n{task}', { agent: leader.name, task: task.prompt });
-      job.done = submit(worker, { text, delegatedBy: leader.id, jobId: job.id, mode: run.mode === 'plan' ? 'plan' : undefined }).then((outcome) => {
+      job.done = submit(worker, { text, workspace: run.workspace, delegatedBy: leader.id, jobId: job.id, nativeScope: { leaderId: leader.id, branchId: job.branchId }, mode: run.mode === 'plan' ? 'plan' : undefined }).then((outcome) => {
         job.status = outcome?.status ?? 'failed';
         job.result = outcome?.result ?? '';
-        renderWorkerMonitor();
-        saveView(true);
+        if (workspaceVisible(run.workspace)) renderWorkerMonitor();
+        saveRunWorkspace(run.workspace, true);
       });
       return jobResult(job);
     });
-    renderWorkerMonitor();
-    saveView();
+    if (workspaceVisible(run.workspace)) renderWorkerMonitor();
+    saveRunWorkspace(run.workspace);
   } else if (event.operation === 'wait') {
     const jobs = run.jobs.slice(-12);
     let timer;
@@ -460,13 +571,20 @@ function createAgentPane(agent) {
   const context = el('div', 'composer-context');
   const controls = el('div', 'composer-controls');
   const send = button('send-button', t('Mesajı gönder'), icon('arrowUp'));
-  send.onclick = () => busy.has(agent.id) ? stopTurn(agent) : submit(agent);
+  send.onclick = () => sendDraft(agent);
+  const steer = button('composer-tool steer-button', t('Çalışan ajanı yönlendir'), icon('steer'), el('span', '', 'Steer'));
+  steer.onclick = () => sendDraft(agent, true);
+  const stop = button('stop-button', t('Ajanı durdur'), icon('square'));
+  stop.onclick = () => stopTurn(agent);
+  const usage = button('usage-toggle', t('Kullanım ve bağlam'));
+  usage.onclick = () => usageMenu(usage, agent);
   const note = el('div', 'composer-note');
-  const queue = el('div', 'handoff-queue');
+  const queue = el('div', 'message-queue');
   const composer = el('div', 'composer', context, prompt, controls);
+  bindComposerAttachments(agent, composer, prompt);
   const area = el('div', 'composer-area', queue, composer, note);
   pane.append(head, transcript, area);
-  layouts.set(agent.id, { pane, head, transcript, prompt, controls, send, note, context, queue, bubbles: new Map() });
+  layouts.set(agent.id, { pane, head, transcript, prompt, controls, send, steer, stop, note, context, usage, queue, bubbles: new Map() });
   pane.addEventListener('focusin', () => {
     if (selectedId !== agent.id) {
       selectedId = agent.id;
@@ -476,14 +594,14 @@ function createAgentPane(agent) {
   });
   prompt.addEventListener('input', () => {
     agent.draft = prompt.value;
-    send.disabled = !busy.has(agent.id) && !canSend(agent);
+    updateSendControls(agent, layouts.get(agent.id));
     if (!busy.has(agent.id)) renderSlashMenu(agent);
     saveView();
   });
   prompt.addEventListener('focus', () => { if (!busy.has(agent.id)) renderSlashMenu(agent); });
   prompt.addEventListener('blur', () => { if (popAnchor === prompt) closePopover(); });
   prompt.addEventListener('keydown', (event) => {
-    if (event.isComposing || busy.has(agent.id) || event.shiftKey || event.altKey) return;
+    if (event.isComposing || event.shiftKey || event.altKey) return;
     if (popAnchor === prompt && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
       const options = [...$('popover').querySelectorAll('.slash-option')];
       const current = options.findIndex((option) => option.getAttribute('aria-selected') === 'true');
@@ -496,7 +614,7 @@ function createAgentPane(agent) {
       event.preventDefault();
       const highlighted = popAnchor === prompt && $('popover').querySelector('.slash-option[aria-selected="true"]');
       if (highlighted) highlighted.click();
-      else submit(agent);
+      else if (!event.repeat) void sendDraft(agent, event.ctrlKey || event.metaKey);
     }
   });
 }
@@ -508,6 +626,7 @@ const slashCommands = {
   plan: ['checklist', 'Plan modunu aç veya kapat', (agent) => setMode(agent, activeMode(agent) === 'plan' ? 'code' : 'plan')],
   code: ['terminal', 'Kod moduna geç', (agent) => setMode(agent, 'code')],
   permissions: ['shield', 'Onay ayarlarını aç', (agent) => layouts.get(agent.id)?.controls.querySelector('.permissions-toggle').click()],
+  usage: ['speed', 'Kullanım ve bağlam', (agent) => layouts.get(agent.id)?.usage.click()],
   goal: ['target', 'Görev hedefi', goalDialog],
   split: ['layout', 'Ajanları yan yana göster', () => $('view-split').click()],
   orchestrator: ['orchestrator', 'Orchestrator görünümünü aç', () => $('view-orchestrator').click()],
@@ -578,18 +697,27 @@ function updateAgentControls(agent) {
   const layout = layouts.get(agent.id);
   if (!layout) return;
   const running = busy.has(agent.id);
+  const changing = !!agent.branchSwitching;
   layout.pane.setAttribute('aria-label', t('{agent} sohbeti', { agent: agent.name }));
   layout.prompt.setAttribute('aria-label', t('{agent} mesajı', { agent: agent.name }));
   layout.prompt.placeholder = t('Ajana bir görev ver…');
   const transfer = button('icon-button', t('Yanıtı başka ajana aktar'), icon('handoff'));
-  transfer.disabled = agents.length < 2 || !agent.messages.some((message) => message.role === 'assistant' && message.text?.trim());
+  transfer.disabled = changing || agents.length < 2 || !agent.messages.some((message) => message.role === 'assistant' && message.text?.trim());
   transfer.onclick = () => handoffDialog(agent);
   const more = button('icon-button', t('Ajan ayarları'), icon('dots'));
+  more.disabled = changing;
   more.onclick = () => openPopover(more, () => [
     menuButton('settings', t('Ajanı düzenle'), () => agentDialog(agent)),
     menuButton('x', t('Ajanı kapat'), () => closeAgent(agent), { disabled: running || agents.length === 1 }),
   ]);
-  layout.head.replaceChildren(providerIcon(agent.provider), el('span', 'agent-label', el('strong', '', agent.name), el('small', '', projectOf(agent.project)?.name || t('Proje'))), transfer, more);
+  const branch = agent.branches?.length > 1 ? button('icon-button branch-toggle', t('Sohbet dalları'), icon('branch'),
+    el('span', '', branchName(agent.branches.find((item) => item.id === activeBranch(agent))))) : null;
+  if (branch) {
+    branch.disabled = running || changing || !!agent.steering;
+    branch.onclick = () => branchMenu(branch, agent);
+  }
+  layout.head.replaceChildren(providerIcon(agent.provider), el('span', 'agent-label', el('strong', '', agent.name), el('small', '', projectOf(agent.project)?.name || t('Proje'))),
+    ...(branch ? [branch] : []), transfer, more);
   const model = composerTool(`model ${agent.provider}`, agent.provider, modelLabel(agent), t('Model seç'));
   model.onclick = () => modelPopover(model, agent);
   const prefs = profile(agent);
@@ -615,21 +743,24 @@ function updateAgentControls(agent) {
   const fast = supportsFastMode(agent) ? button('composer-tool fast-toggle', t(fastModeOn(agent) ? 'Fast Mode açık' : 'Fast Mode kapalı'), icon('speed')) : null;
   if (fast) {
     fast.setAttribute('aria-pressed', fastModeOn(agent));
-    fast.disabled = running;
+    fast.disabled = running || changing;
     fast.onclick = () => setFastMode(agent, !fastModeOn(agent));
   }
-  model.disabled = effort.disabled = mode.disabled = actions.disabled = permissions.disabled = running;
-  layout.controls.replaceChildren(model, effort, mode, el('span', 'composer-spacer'), el('div', 'composer-end', fast, actions, permissions, layout.send));
-  layout.send.disabled = !running && !canSend(agent);
-  layout.send.classList.toggle('running', running);
-  layout.send.title = running ? t('Ajanı durdur') : t('Mesajı gönder');
-  layout.send.setAttribute('aria-label', layout.send.title);
-  layout.send.replaceChildren(icon(running ? 'square' : 'arrowUp'));
+  model.disabled = effort.disabled = mode.disabled = actions.disabled = permissions.disabled = running || changing;
+  layout.controls.replaceChildren(model, effort, mode, el('span', 'composer-spacer'), el('div', 'composer-end', fast, actions, permissions, layout.steer, layout.stop, layout.send));
+  updateSendControls(agent, layout);
   const status = pendingFolder(agent) ? t('Tur bitince çalışma klasörü · {project}', { project: projectOf(editorProject)?.name })
     : running ? t('Ajan çalışıyor') : chosenMode === 'plan' ? t('Salt okunur planlama') : t(statusLabels[catalogs[agent.provider]?.status] || 'CLI bağlantısı kontrol ediliyor');
-  layout.note.replaceChildren(el('span', '', status), el('span', 'keyboard-hint', el('kbd', '', '↵'), t(' gönder · '), el('kbd', '', '⇧ ↵'), t(' yeni satır')));
+  layout.note.replaceChildren(el('span', '', status), layout.usage, el('span', 'keyboard-hint', el('kbd', '', '↵'),
+    t(running || messageQueues.has(agent.id) ? ' kuyruğa ekle · ' : ' gönder · '),
+    ...(running ? [el('kbd', '', 'Ctrl ↵'), t(' yönlendir · ')] : []), el('kbd', '', '⇧ ↵'), t(' yeni satır')));
+  updateUsageControl(agent);
   const chips = (agent.attachments || []).map((entry) => contextChip(entry.folder ? 'folder' : 'file', entry.file, () => {
     agent.attachments = agent.attachments.filter((item) => item !== entry);
+    updateAgentControls(agent);
+  }));
+  for (const photo of agent.photos ?? []) chips.push(contextChip('image', photo.name, () => {
+    agent.photos = agent.photos.filter((item) => item !== photo);
     updateAgentControls(agent);
   }));
   if (agent.image) chips.push(contextChip('draw', t('Çizim'), () => { agent.image = ''; updateAgentControls(agent); }));
@@ -642,35 +773,222 @@ function updateAgentControls(agent) {
   }
   layout.context.hidden = !chips.length;
   layout.context.replaceChildren(...chips);
-  renderHandoffQueue(agent, layout.queue);
+  renderMessageQueue(agent, layout.queue);
 }
 
-function renderHandoffQueue(agent, element) {
-  const pending = queuedHandoffs.get(agent.id);
-  element.hidden = !pending;
-  if (!pending) { element.replaceChildren(); return; }
-  const running = busy.has(agent.id) || pendingFolder(agent);
-  const changed = pending.target !== handoffTarget(agent);
-  const remove = button('icon-button small', t('Sıradaki aktarımı kaldır'), icon('x'));
-  remove.onclick = () => { queuedHandoffs.delete(agent.id); updateAgentControls(agent); saveView(); };
-  const process = button('secondary-button', '', changed ? t('Taslağa al') : t('Çalıştır'));
-  process.onclick = () => {
-    if (changed) {
-      const next = [agent.draft, pending.text].filter(Boolean).join('\n\n');
-      if (next.length > 60_000) { toast(t('Taslağın boyut sınırı aşılıyor.')); return; }
-      queuedHandoffs.delete(agent.id);
-      setDraft(agent, next);
-      updateAgentControls(agent);
-    } else runQueuedHandoff(agent);
+function contextFor(agent) {
+  const run = busy.get(agent.id);
+  const sample = run?.contextUsage ?? (run?.jobId ? null : agent.contextUsage);
+  return sample && sample.model === agent.model && sample.provider === agent.provider ? sample : null;
+}
+
+const usageRatio = (value) => Math.min(1, Math.max(0, value));
+const usagePercent = (ratio) => new Intl.NumberFormat(getLocale(), { style: 'percent', maximumFractionDigits: 1 }).format(usageRatio(ratio));
+const tokenCount = (count) => new Intl.NumberFormat(getLocale()).format(count);
+
+function updateUsageControl(agent) {
+  const control = layouts.get(agent.id)?.usage;
+  if (!control) return;
+  const context = contextFor(agent);
+  const label = context?.capacity ? t('Bağlam {percent}', { percent: usagePercent(context.used / context.capacity) }) : t('Kullanım');
+  control.replaceChildren(icon('speed'), el('span', '', label));
+  control.title = t('Kullanım ve bağlam');
+  control.setAttribute('aria-label', `${control.title} · ${label}`);
+  if (popAnchor === control) popRender?.();
+}
+
+function usageMeter(label, value) {
+  const meter = el('meter', 'usage-meter');
+  meter.min = 0;
+  meter.max = 1;
+  meter.value = usageRatio(value);
+  meter.setAttribute('aria-label', label);
+  return meter;
+}
+
+function usageReset(window) {
+  if (window.resetLabel) return t('Yenilenme · {time}', { time: window.resetLabel });
+  if (!Number.isFinite(window.resetAt)) return '';
+  const date = new Date(window.resetAt * (window.resetAt < 1_000_000_000_000 ? 1000 : 1));
+  if (!Number.isFinite(date.getTime())) return '';
+  return t('Yenilenme · {time}', { time: new Intl.DateTimeFormat(getLocale(), { dateStyle: 'short', timeStyle: 'short' }).format(date) });
+}
+
+function refreshClaudeContext(agent) {
+  const { project, provider, model, resume } = agent;
+  if (provider !== 'claude' || !resume || busy.has(agent.id) || contextReads.has(agent)) return;
+  const branch = activeBranch(agent);
+  const read = request(query('context/claude', { project, session: resume, model })).then(({ context }) => {
+    if (context && agentOf(agent.id) === agent && agent.project === project && agent.provider === provider && agent.model === model &&
+        agent.resume === resume && activeBranch(agent) === branch && !busy.has(agent.id) && !agent.branchSwitching) {
+      agent.contextUsage = { ...context, model, provider };
+      updateUsageControl(agent);
+      saveView();
+    }
+  }).catch(() => {}).finally(() => contextReads.delete(agent));
+  contextReads.set(agent, read);
+}
+
+function usageMenu(anchor, agent) {
+  const panel = el('div', 'usage-panel');
+  const refresh = button('secondary-button', '', icon('refresh'), t('Yenile'));
+  const provider = agent.provider;
+  const draw = () => {
+    const report = usageReports.get(provider);
+    const limits = (report?.windows ?? []).map((window) => {
+      const period = window.minutes === 300 ? t('5 saat') : window.minutes === 10080 ? t('1 hafta') :
+        Number.isFinite(window.minutes) ? t('{count} dakika', { count: window.minutes }) : t('Kullanım penceresi');
+      const label = [period, window.scope].filter(Boolean).join(' · ');
+      const remaining = 1 - window.usedPercent / 100;
+      const reset = usageReset(window);
+      return el('div', 'usage-row', el('div', 'usage-row-title', el('span', '', label), el('strong', '', t('Kalan {percent}', { percent: usagePercent(remaining) }))),
+        usageMeter(label, remaining), reset ? el('small', '', reset) : null);
+    });
+    const context = contextFor(agent);
+    const detail = context ? t('{used} token kullanıldı', { used: tokenCount(context.used) }) : t('Ajan bağlam verisi henüz yok.');
+    const contextText = context?.capacity ? t('{used} / {capacity} token', { used: tokenCount(context.used), capacity: tokenCount(context.capacity) }) : detail;
+    const contextLabel = t('Bağlam penceresi');
+    refresh.disabled = usageReads.has(provider);
+    panel.replaceChildren(
+      el('div', 'usage-row', el('div', 'usage-row-title', el('span', '', contextLabel),
+        context?.capacity ? el('strong', '', usagePercent(context.used / context.capacity)) : null),
+      context?.capacity ? usageMeter(contextLabel, context.used / context.capacity) : null, el('small', '', contextText)),
+      el('div', 'usage-provider', el('strong', '', providers[provider].name), refresh),
+      ...(limits.length ? limits : [el('div', 'popover-empty', t(refresh.disabled ? 'Kullanım verisi alınıyor…' : 'Sağlayıcı kullanım sınırı bildirmedi.'))]),
+      ...(report?.updatedAt && limits.length ? [el('small', 'usage-updated', t('Son güncelleme · {time}', {
+        time: new Intl.DateTimeFormat(getLocale(), { timeStyle: 'short' }).format(report.updatedAt),
+      }))] : []),
+    );
+    positionPopover();
   };
-  element.replaceChildren(icon('handoff'), el('span', '', `${pending.source} · ${changed ? t('Ajan ayarları değişti') : running ? t('Sırada') : t('Hazır')}`), running && !changed ? null : process, remove);
+  const load = (force = false) => {
+    refreshClaudeContext(agent);
+    if (!usageReads.has(provider)) {
+      const requestUsage = request(query('usage', { provider, refresh: force ? '1' : '0' }))
+        .then((report) => {
+          if ((usageReports.get(provider)?.updatedAt ?? 0) <= (report.updatedAt ?? 0)) usageReports.set(provider, report);
+        })
+        .catch(() => {}).finally(() => {
+          usageReads.delete(provider);
+          if (popAnchor === anchor) draw();
+        });
+      usageReads.set(provider, requestUsage);
+    }
+    draw();
+  };
+  refresh.onclick = () => load(true);
+  openPopover(anchor, () => [panel], 'usage-popover');
+  if ($('popover').hidden) return;
+  popRender = draw;
+  load();
 }
 
-function runQueuedHandoff(agent) {
-  const pending = queuedHandoffs.get(agent.id);
-  if (!pending || switchingProject || busy.has(agent.id) || pendingFolder(agent) || pending.target !== handoffTarget(agent)) return;
-  queuedHandoffs.delete(agent.id);
-  submit(agent, pending);
+function updateSendControls(agent, layout) {
+  const run = busy.get(agent.id);
+  layout.send.disabled = !canSend(agent) || !!run?.pendingSteer || !!agent.branchSwitching;
+  layout.prompt.readOnly = !!agent.branchSwitching;
+  layout.send.title = t(run || messageQueues.has(agent.id) ? 'Kuyruğa ekle' : 'Mesajı gönder');
+  layout.send.setAttribute('aria-label', layout.send.title);
+  layout.steer.hidden = layout.stop.hidden = !run;
+  layout.steer.disabled = !canSend(agent) || !!run?.pendingSteer || !!run?.stopRequested;
+  layout.stop.disabled = !!run?.stopRequested;
+}
+
+function replaceQueue(agent, items, workspace = currentWorkspace()) {
+  const queue = liveWorkspace(workspace).messageQueues;
+  if (items.length) queue.set(agent.id, items);
+  else queue.delete(agent.id);
+  updateAgentControls(agent);
+  saveRunWorkspace(workspace);
+}
+
+function queueFits(agent, items, workspace = currentWorkspace()) {
+  const remaining = [...liveWorkspace(workspace).messageQueues].filter(([id]) => id !== agent.id);
+  if (items.length <= 20 && new TextEncoder().encode(JSON.stringify([...remaining, [agent.id, items]])).length <= 1_000_000) return true;
+  toast(t('Mesaj kuyruğu dolu.'));
+  return false;
+}
+
+function enqueue(agent, item, first = false, workspace = currentWorkspace()) {
+  const items = liveWorkspace(workspace).messageQueues.get(agent.id) ?? [];
+  const next = first ? [item, ...items] : [...items, item];
+  if (!queueFits(agent, next, workspace)) return false;
+  replaceQueue(agent, next, workspace);
+  return true;
+}
+
+function editQueuedMessage(agent, item) {
+  openDialog(t('Kuyruktaki mesajı düzenle'), (body, close) => {
+    const field = el('textarea', 'queue-edit');
+    field.rows = 6;
+    field.maxLength = 60_000;
+    field.value = item.text;
+    const apply = button('button-primary', '', t('Kaydet'));
+    apply.onclick = () => {
+      const items = messageQueues.get(agent.id) ?? [];
+      if (!field.value.trim()) return;
+      const next = items.map((entry) => entry.id === item.id ? { ...entry, text: field.value.trim() } : entry);
+      if (!queueFits(agent, next)) return;
+      replaceQueue(agent, next);
+      close();
+    };
+    body.append(field, el('div', 'dialog-actions', apply));
+  });
+  $('dialog').querySelector('.queue-edit').focus();
+}
+
+function renderMessageQueue(agent, element) {
+  if (!element) return;
+  const items = messageQueues.get(agent.id) ?? [];
+  element.hidden = !items.length;
+  if (!items.length) { element.replaceChildren(); return; }
+  const run = busy.get(agent.id);
+  const running = !!run || pendingFolder(agent) || agent.steering || agent.attaching;
+  const changed = items[0].target !== handoffTarget(agent);
+  const process = button('secondary-button', '', t(changed ? 'Taslağa al' : 'Kuyruğu çalıştır'));
+  process.onclick = () => {
+    if (!changed) { void runMessageQueue(agent); return; }
+    const next = [agent.draft, items[0].text].filter(Boolean).join('\n\n');
+    if (next.length > 60_000) { toast(t('Taslağın boyut sınırı aşılıyor.')); return; }
+    if (!restoreQueuedAttachments(agent, items[0])) return;
+    replaceQueue(agent, items.slice(1));
+    setDraft(agent, next);
+  };
+  const rows = items.map((item, index) => {
+    const action = (glyph, label, handler, disabled = false) => {
+      const control = button('icon-button small', t(label), icon(glyph));
+      control.disabled = disabled;
+      control.onclick = handler;
+      return control;
+    };
+    const move = (direction) => {
+      const next = [...items];
+      next.splice(index + direction, 0, ...next.splice(index, 1));
+      replaceQueue(agent, next);
+      element.querySelectorAll('.queue-row')[index + direction]?.querySelector(`button[title="${t(direction < 0 ? 'Yukarı taşı' : 'Aşağı taşı')}"]`)?.focus();
+    };
+    const label = [item.source, item.text, ...itemLabels(item)].filter(Boolean).join(' · ');
+    const preview = el('span', 'queue-text', label);
+    preview.title = label;
+    const steer = button('queue-steer', t('Kuyruktaki mesajla yönlendir'), icon('steer'), 'Steer');
+    steer.disabled = !canSteerMessage(agent, run, item);
+    steer.onclick = () => steerQueuedMessage(agent, item.id);
+    return el('li', 'queue-row', preview, run && steer, action('draw', 'Mesajı düzenle', () => editQueuedMessage(agent, item), agent.steering),
+      action('arrowUp', 'Yukarı taşı', () => move(-1), agent.steering || index === 0),
+      action('down', 'Aşağı taşı', () => move(1), agent.steering || index === items.length - 1),
+      action('x', 'Mesajı kuyruktan kaldır', () => replaceQueue(agent, items.filter((entry) => entry.id !== item.id)), agent.steering));
+  });
+  element.replaceChildren(el('div', 'queue-heading', el('strong', '', t('Mesaj kuyruğu · {count}', { count: items.length })),
+    changed ? el('small', '', t('Ajan ayarları değişti')) : null, running ? null : process), el('ol', 'queue-list', ...rows));
+}
+
+function runMessageQueue(agent, workspace = currentWorkspace()) {
+  const items = liveWorkspace(workspace).messageQueues.get(agent.id);
+  const pending = items?.[0];
+  if (!pending || workspaceAgent(workspace, agent.id) !== agent || busy.has(agent.id) || agent.steering || agent.branchSwitching || pendingFolder(agent, workspace.id) || pending.target !== handoffTarget(agent)) return;
+  if (!checkMessageVisuals(agent, pending)) return;
+  replaceQueue(agent, items.slice(1), workspace);
+  void submit(agent, { ...pending, workspace });
 }
 
 function setMode(agent, mode) { saveModelOption(agent, 'mode', mode); }
@@ -754,8 +1072,9 @@ function approvalCard(agent, event) {
       if (error.status !== 404) { setReplying(false); toast(error.message); return; }
     }
     run.approvals.delete(event.requestId);
+    if (!run.approvals.size && ['Onay bekliyor', 'Yanıt bekleniyor…'].includes(run.activity)) run.activity = 'Ajan çalışıyor';
     renderTranscript(agent);
-    if (run.jobId) renderWorkerMonitor();
+    if (run.jobId || event.nativeId) renderWorkerMonitor();
   };
   if (event.kind === 'input') {
     const fields = new Map();
@@ -776,9 +1095,17 @@ function approvalCard(agent, event) {
     yes.onclick = () => reply(Object.fromEntries([...fields].filter(([, input]) => input.value.trim()).map(([id, input]) => [id, input.value])));
     actions.append(yes);
   } else {
-    const yes = button('button-primary', '', t('Bir kez izin ver'));
-    yes.onclick = () => reply(true);
-    actions.append(yes);
+    if (event.once !== false) {
+      const yes = button('button-primary', '', t('Bir kez izin ver'));
+      yes.onclick = () => reply(true);
+      actions.append(yes);
+    }
+    if (event.always) {
+      const always = button('secondary-button always-allow', '', t('Her zaman izin ver'));
+      always.onclick = () => reply('always');
+      card.append(el('pre', 'approval-rule', t(event.always.scope, { rule: event.always.rule })));
+      actions.append(always);
+    }
   }
   const no = button('secondary-button', '', event.kind === 'input' ? t('Atla') : t('Reddet'));
   no.onclick = () => reply(false);
@@ -808,10 +1135,16 @@ function renderTranscript(agent, reset = false) {
     if (!bubble) {
       const body = el('div', `message-body ${message.channel === 'plan' ? 'message-plan' : ''}`);
       const name = message.role === 'assistant' ? el('div', 'message-name', providerIcon(message.provider || agent.provider), providers[message.provider || agent.provider].name, message.channel === 'plan' ? ' · Plan' : '') : null;
-      const node = el('div', `message message-${message.role}`, name, body);
+      const actions = ['user', 'assistant'].includes(message.role) ? button('icon-button small message-actions', t('Mesaj seçenekleri'), icon('dots')) : null;
+      if (actions) actions.onclick = () => messageMenu(actions, agent, message);
+      const node = el('div', `message message-${message.role}`, name, ...(message.role === 'user' ? [actions, body] : [body, actions]));
       box.append(node);
-      bubble = { node, body };
+      bubble = { node, body, actions };
       layout.bubbles.set(message.id, bubble);
+    }
+    if (bubble.actions) {
+      bubble.actions.hidden = message.project !== agent.project;
+      bubble.actions.disabled = !!run || !!agent.branchSwitching;
     }
     if (bubble.text !== message.text) {
       bubble.text = message.text;
@@ -823,7 +1156,11 @@ function renderTranscript(agent, reset = false) {
   if (run) {
     const progress = el('div', 'run-progress');
     if (run.steps?.length) progress.append(el('div', 'plan-steps', ...run.steps.map((step) => el('div', `plan-step ${step.status}`, icon(step.status === 'completed' ? 'check' : step.status === 'inProgress' ? 'clock' : 'circle'), el('span', '', step.step)))));
-    if (run.activity) progress.append(el('span', 'activity-label', t(run.activity)));
+    if (run.activity) {
+      const elapsed = run.stageAt == null ? null : el('small', 'activity-elapsed', elapsedStage(run));
+      if (elapsed) elapsed.setAttribute('aria-hidden', 'true');
+      progress.append(el('span', 'activity-label', t(run.activity), elapsed));
+    }
     for (const event of run.approvals.values()) {
       if (!event.card) event.card = approvalCard(agent, event);
       progress.append(event.card);
@@ -834,12 +1171,150 @@ function renderTranscript(agent, reset = false) {
   if (nearBottom) box.scrollTop = box.scrollHeight;
 }
 
+function elapsedStage(run) {
+  const seconds = Math.floor((performance.now() - run.stageAt) / 1000);
+  return seconds > 0 ? ` · ${t('{seconds} sn', { seconds })}` : '';
+}
+
+function setRunStage(run, stage) {
+  const message = stageLabels[stage];
+  if (!message || run.stopRequested || run.approvals.size || run.activity === message) return;
+  run.activity = message;
+  run.stageAt = performance.now();
+}
+
+function branchName(branch) {
+  return branch?.number ? t('Dal {number}', { number: branch.number }) : t('Ana sohbet');
+}
+
+function conversationSnapshot(agent) {
+  const { project, provider, messages, draft, resume, forkFrom, transferHistory, goal, sentGoal, goalStatus, resumeGoal, attachments, image, photos, contextUsage } = agent;
+  return { project, provider, messages, draft, resume, forkFrom, transferHistory, goal, sentGoal, goalStatus, resumeGoal, attachments, image, photos, contextUsage,
+    queue: messageQueues.get(agent.id) ?? [] };
+}
+
+function branchRoute(agent, branch) {
+  return query('branch', { project: editorProject, team: teamId, agent: agent.id, branch });
+}
+
+function useConversation(agent, branchId, saved) {
+  const sameProject = saved.project === agent.project;
+  const sameContext = sameProject && saved.provider === agent.provider;
+  Object.assign(agent, {
+    branchId, messages: saved.messages, draft: saved.draft, state: 'idle',
+    resume: sameContext ? saved.resume : '', forkFrom: sameContext ? saved.forkFrom : null,
+    contextUsage: sameContext ? saved.contextUsage : null,
+    transferHistory: sameContext ? saved.transferHistory : sameProject,
+    goal: sameProject ? saved.goal : '', sentGoal: sameContext ? saved.sentGoal : '', goalStatus: sameContext ? saved.goalStatus : '',
+    resumeGoal: sameContext && saved.resumeGoal, attachments: sameProject ? saved.attachments ?? [] : [], image: sameProject ? saved.image ?? '' : '',
+    photos: sameProject ? saved.photos ?? [] : [],
+  });
+  if (saved.queue?.length) messageQueues.set(agent.id, saved.queue);
+  else messageQueues.delete(agent.id);
+}
+
+async function changeBranch(agent, descriptor, created) {
+  if (switchingProject || agentOf(agent.id) !== agent || activeBranch(agent) === descriptor.id || busy.has(agent.id) || agent.steering || agent.branchSwitching) return false;
+  const currentId = activeBranch(agent);
+  const current = conversationSnapshot(agent);
+  const branches = agent.branches;
+  const cache = branchCache.get(agent) ?? new Map();
+  branchCache.set(agent, cache);
+  const change = async () => {
+    const incoming = created ?? cache.get(descriptor.id) ?? (await request(branchRoute(agent, descriptor.id))).branch;
+    const { attachments, image, photos, ...saved } = current;
+    await request(branchRoute(agent, currentId), { method: 'PUT', body: { ...saved, messages: storedMessages(current.messages) } });
+    cache.set(currentId, current);
+    useConversation(agent, descriptor.id, incoming);
+    if (created) agent.branches = [...(agent.branches ?? [{ id: 'main' }]), descriptor];
+    if (!await saveView(true)) {
+      useConversation(agent, currentId, current);
+      agent.branches = branches;
+      throw new Error(t('Çalışma görünümü kaydedilemedi'));
+    }
+    const layout = layouts.get(agent.id);
+    if (layout) layout.prompt.value = agent.draft;
+    renderTranscript(agent, true);
+    renderWorkerMonitor();
+    return true;
+  };
+  agent.branchSwitching = change();
+  updateAgentControls(agent);
+  try { return await agent.branchSwitching; }
+  catch (error) { toast(error.message); return false; }
+  finally {
+    agent.branchSwitching = null;
+    updateAgentControls(agent);
+    renderTranscript(agent);
+  }
+}
+
+function branchMenu(anchor, agent) {
+  openPopover(anchor, () => [
+    el('div', 'popover-heading', t('Sohbet dalları')),
+    ...agent.branches.map((branch) => menuButton('branch', branchName(branch), () => changeBranch(agent, branch), { checked: activeBranch(agent) === branch.id })),
+  ]);
+}
+
+async function branchFrom(agent, message, input) {
+  const index = agent.messages.indexOf(message);
+  if (index === -1 || message.project !== agent.project) return;
+  const messages = agent.messages.slice(0, input ? index : index + 1);
+  const last = messages.findLast((entry) => entry.project === agent.project && ['user', 'assistant'].includes(entry.role));
+  const forkFrom = agent.provider === 'codex' && last?.provider === 'codex' ? last.checkpoint : null;
+  const descriptor = { id: crypto.randomUUID(), number: (agent.branches?.length ?? 1) };
+  const needsReview = input && (message.hadAttachments && !message.replayInput || message.truncatedInput || (hasVisuals(message.replayInput) && catalogModel(agent)?.supportsVision === false));
+  const created = { project: agent.project, provider: agent.provider, messages, forkFrom, resume: '', transferHistory: !!last,
+    draft: needsReview ? input.text : '' };
+  if (!await changeBranch(agent, descriptor, created)) return;
+  if (needsReview) {
+    layouts.get(agent.id)?.prompt.focus();
+    toast(t('Göndermeden önce taslağı ve ekleri kontrol et.'));
+  } else if (input) {
+    if (switchingProject) setDraft(agent, input.text, false);
+    else void submit(agent, { ...input, ...message.replayInput });
+  } else layouts.get(agent.id)?.prompt.focus();
+}
+
+function editPastMessage(agent, message) {
+  openDialog(t('Düzenle ve yeniden gönder'), (body, close) => {
+    const form = el('form', 'team-form');
+    const text = el('textarea', 'queue-edit');
+    text.rows = 7;
+    text.maxLength = 60_000;
+    text.required = true;
+    text.value = message.promptText ?? message.text;
+    const send = el('button', 'button-primary', t('Düzenle ve yeniden gönder'));
+    form.append(field(t('Mesajı düzenle'), text), el('div', 'dialog-actions', send));
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      if (!text.value.trim()) return;
+      close();
+      void branchFrom(agent, message, { text: text.value.trim() });
+    };
+    body.append(form);
+  });
+  $('dialog').querySelector('textarea').focus();
+}
+
+function messageMenu(anchor, agent, message) {
+  if (busy.has(agent.id) || agent.branchSwitching || message.project !== agent.project) return;
+  const user = message.role === 'assistant' && message.turn
+    ? agent.messages.slice(0, agent.messages.indexOf(message)).findLast((entry) => entry.role === 'user' && entry.turn === message.turn && entry.project === agent.project)
+    : null;
+  openPopover(anchor, () => [
+    menuButton('branch', t('Buradan dal aç'), () => branchFrom(agent, message)),
+    ...(message.role === 'user' ? [menuButton('draw', t('Düzenle ve yeniden gönder'), () => editPastMessage(agent, message))] : []),
+    ...(user ? [menuButton('refresh', t('Yanıtı yeniden üret'), () => branchFrom(agent, user, { text: user.promptText ?? user.text }))] : []),
+  ]);
+}
+
 function setDraft(agent, text, focus = true) {
   agent.draft = text.slice(0, 60_000);
   const layout = layouts.get(agent.id);
   if (layout) {
     layout.prompt.value = agent.draft;
-    layout.send.disabled = !busy.has(agent.id) && !canSend(agent);
+    updateSendControls(agent, layout);
     if (focus) layout.prompt.focus();
   }
   saveView();
@@ -849,35 +1324,134 @@ async function stopTurn(agent) {
   const run = busy.get(agent.id);
   if (!run) return;
   run.stopRequested = true;
-  run.activity = t('Durduruluyor…');
+  run.activity = 'Durduruluyor…';
+  run.stageAt = null;
   renderTranscript(agent);
+  const layout = layouts.get(agent.id);
+  if (layout) { updateSendControls(agent, layout); renderMessageQueue(agent, layout.queue); }
   for (const job of run.jobs) {
-    const worker = agentOf(job.workerId);
+    const worker = workspaceAgent(run.workspace, job.workerId);
     if (worker && job.status === 'running' && busy.get(worker.id)?.jobId === job.id) void stopTurn(worker);
   }
   try { await request('turn/cancel', { method: 'POST', body: { id: agent.id } }); }
   catch (error) { toast(error.message); }
 }
 
+function messageContext(attachments) {
+  return attachments.map((item) => `${item.folder ? t('Proje klasörü') : t('Eklenen dosya')} (${item.file})\n${item.text}`).join('\n\n');
+}
+
+function recordUserMessage(agent, turn, { text, attachments, image, photos }, id = turn) {
+  const labels = itemLabels({ attachments, image, photos });
+  agent.messages.push({ id, turn, project: agent.project, role: 'user', text: labels.length ? `${text}\n\n${t('Ekler: {list}', { list: labels.join(', ') })}` : text,
+    ...(labels.length ? { promptText: text, hadAttachments: true, replayInput: { attachments, image, photos } } : {}) });
+}
+
+function checkMessageVisuals(agent, entry) {
+  if (hasVisuals(entry) && catalogModel(agent)?.supportsVision === false) {
+    toast(t('Bu model görsel kabul etmiyor.'));
+    return false;
+  }
+  return true;
+}
+
+function draftPrompt(agent) {
+  return agent.draft.trim() || (agent.photos?.length ? t('Eklediğim görselleri incele.') : agent.image ? t('Eklediğim çizimi incele.') :
+    agent.attachments?.length ? t('Eklediğim dosyaları incele.') : agent.goal ? t('Bu görev hedefi üzerinde çalış.') : '');
+}
+
+function canSteerMessage(agent, run, item) {
+  return !!(item && run?.canSteer && !run.stopRequested && !run.done && !agent.steering && !switchingProject && item.target === run.target);
+}
+
+function steerMessage(agent, run, item, onAccepted, onUnavailable) {
+  agent.steering = true;
+  const dispatch = async () => {
+    try {
+      const text = [messageContext(item.attachments ?? []), item.text].filter(Boolean).join('\n\n');
+      await request('turn/steer', { method: 'POST', body: { id: agent.id, turn: run.turn, messageId: item.id, text, image: item.image, photos: item.photos } });
+      recordUserMessage(agent, run.turn, item, item.id);
+      onAccepted();
+      renderTranscript(agent);
+    } catch (error) {
+      if (error.status === 409 && !switchingProject && onUnavailable) onUnavailable();
+      else toast(error.message);
+    } finally {
+      agent.steering = false;
+      run.pendingSteer = null;
+      updateAgentControls(agent);
+    }
+  };
+  run.pendingSteer = dispatch();
+  updateAgentControls(agent);
+  return run.pendingSteer;
+}
+
+function steerQueuedMessage(agent, id) {
+  const run = busy.get(agent.id);
+  const item = messageQueues.get(agent.id)?.find((entry) => entry.id === id);
+  if (!canSteerMessage(agent, run, item) || !checkMessageVisuals(agent, item)) return;
+  return steerMessage(agent, run, item, () => {
+    const items = liveWorkspace(run.workspace).messageQueues.get(agent.id) ?? [];
+    replaceQueue(agent, items.filter((entry) => entry.id !== id), run.workspace);
+  });
+}
+
+function sendDraft(agent, steer = false) {
+  const run = busy.get(agent.id);
+  if (switchingProject || !canSend(agent) || agent.steering || agent.branchSwitching) return;
+  if (!run && runSlashCommand(agent, agent.draft.trim())) return;
+  if (!run && steer && !pendingFolder(agent)) { void submit(agent); return; }
+  if (!run && !messageQueues.has(agent.id) && !pendingFolder(agent)) { void submit(agent); return; }
+  const draft = agent.draft;
+  const item = { id: crypto.randomUUID(), target: handoffTarget(agent),
+    text: draftPrompt(agent), attachments: agent.attachments || [], image: agent.image || undefined, photos: agent.photos };
+  if (!checkMessageVisuals(agent, item)) return;
+  const consume = () => {
+    agent.attachments = (agent.attachments || []).filter((entry) => !item.attachments.includes(entry));
+    agent.photos = (agent.photos ?? []).filter((entry) => !item.photos?.includes(entry));
+    if (agent.image === item.image) agent.image = '';
+    if (agent.draft === draft) {
+      agent.draft = '';
+      const layout = layouts.get(agent.id);
+      if (layout) layout.prompt.value = '';
+    }
+    updateAgentControls(agent);
+    saveRunWorkspace(run?.workspace ?? currentWorkspace());
+  };
+  const queue = () => {
+    if (!enqueue(agent, item, steer, run?.workspace ?? currentWorkspace())) return;
+    consume();
+    if (steer) toast(t('Mesaj kuyruğun başına alındı.'));
+  };
+  if (!steer || !canSteerMessage(agent, run, item)) { queue(); return; }
+  return steerMessage(agent, run, item, consume, queue);
+}
+
 async function submit(agent, handoff) {
-  if (switchingProject || (!handoff && !canSend(agent)) || busy.has(agent.id)) return;
+  const workspace = handoff?.workspace ?? currentWorkspace();
+  if ((switchingProject && !handoff?.workspace) || (!handoff && !canSend(agent)) || busy.has(agent.id) || agent.steering || agent.branchSwitching) return;
   if (!handoff && runSlashCommand(agent, agent.draft.trim())) return;
-  if (!handoff?.delegatedBy && pendingFolder(agent)) {
+  if (!handoff?.delegatedBy && pendingFolder(agent, workspace.id)) {
     toast(t('Tur bitince çalışma klasörü · {project}', { project: projectOf(editorProject)?.name }));
     return;
   }
-  if (!handoff && agent.image && catalogModel(agent)?.supportsVision === false) { toast(t('Bu model çizim kabul etmiyor. Görsel destekli bir model seç.')); return; }
-  const text = handoff?.text || agent.draft.trim() || (agent.goal ? t('Bu görev hedefi üzerinde çalış.') : t('Eklediğim çizimi incele.'));
+  if (!checkMessageVisuals(agent, handoff ?? agent)) return;
+  const text = handoff?.text || draftPrompt(agent);
   const delegatedBy = handoff?.delegatedBy;
   const mode = handoff?.mode ?? activeMode(agent);
-  const team = !delegatedBy && viewMode === 'orchestrator' && orchestration.leaderId === agent.id
-    ? orchestration.workerIds.map(agentOf).filter(Boolean).map((worker) => ({ id: worker.id, name: worker.name, project: worker.project, provider: worker.provider, model: worker.model, configuration: handoffTarget(worker) })) : [];
+  const owner = liveWorkspace(workspace);
+  const team = !delegatedBy && owner.viewMode === 'orchestrator' && owner.orchestration.leaderId === agent.id
+    ? owner.orchestration.workerIds.map((id) => workspaceAgent(workspace, id)).filter(Boolean).map((worker) => ({ id: worker.id, name: worker.name, project: worker.project, provider: worker.provider, model: worker.model, configuration: handoffTarget(worker) })) : [];
   const instruction = team.length ? t('Bu turda Orchestrator olarak çalış. Bağımsız görevleri seçili ajanlara aktar. Son yanıtını vermeden önce görevlerin sonuçlarını topla ve birleştir.') : '';
-  const history = !delegatedBy && agent.transferHistory ? agent.messages.filter((item) => item.project === agent.project && ['user', 'assistant'].includes(item.role)).slice(-6).map((item) => `${item.role === 'user' ? t('Kullanıcı') : t('Ajan')}: ${item.text}`).join('\n\n').slice(0, 14_000) : '';
-  const attachments = handoff ? [] : agent.attachments || [];
-  const context = attachments.map((item) => `${item.folder ? t('Proje klasörü') : t('Eklenen dosya')} (${item.file})\n${item.text}`).join('\n\n');
-  const prompt = [instruction, history && t('Aynı projedeki önceki konuşma:\n{history}', { history }), context, text].filter(Boolean).join('\n\n');
-  const image = handoff ? undefined : agent.image;
+  const history = !delegatedBy && agent.transferHistory ? agent.messages.filter((item) => item.project === agent.project && ['user', 'assistant'].includes(item.role)).slice(-6).map((item) => `${item.role === 'user' ? t('Kullanıcı') : t('Ajan')}: ${item.text}`).join('\n\n').slice(-14_000) : '';
+  const priorConversation = history ? t('Aynı projedeki önceki konuşma:\n{history}', { history }) : '';
+  const fork = !delegatedBy && agent.provider === 'codex' && !agent.resume ? agent.forkFrom : undefined;
+  const attachments = (handoff ? handoff.attachments : agent.attachments) || [];
+  const context = messageContext(attachments);
+  const prompt = [instruction, !fork && priorConversation, context, text].filter(Boolean).join('\n\n');
+  const image = handoff ? handoff.image : agent.image;
+  const photos = handoff ? handoff.photos : agent.photos;
   const goal = delegatedBy ? undefined : (agent.goal ?? (agent.sentGoal ? '' : undefined));
   const resumeGoal = !handoff && agent.resumeGoal === true;
   if (resumeGoal) agent.resumeGoal = false;
@@ -885,18 +1459,20 @@ async function submit(agent, handoff) {
   const stream = new AbortController();
   let finishRun;
   const settled = new Promise((resolve) => { finishRun = resolve; });
-  const run = { project: agent.project, turn, approvals: new Map(), outputs: new Map(), activity: t('Ajan başlatılıyor…'), done: false, frame: 0, team, jobs: [], jobId: handoff?.jobId, mode, stream, settled };
-  const labels = [...attachments.map((item) => item.file), ...(image ? [t('Çizim')] : [])];
-  agent.messages.push({ id: turn, turn, project: agent.project, role: 'user', text: labels.length ? `${text}\n\n${t('Ekler: {list}', { list: labels.join(', ') })}` : text });
+  const run = { project: agent.project, workspace, target: handoffTarget(agent), turn, approvals: new Map(), outputs: new Map(), activity: 'Ajan başlatılıyor…', stageAt: performance.now(), done: false, frame: 0, team, jobs: [], jobId: handoff?.jobId, mode, stream, settled };
+  run.nativeJobs = new Map();
+  run.nativeScope = handoff?.nativeScope ?? { leaderId: agent.id, branchId: activeBranch(agent) };
+  recordUserMessage(agent, turn, { text, attachments, image, photos });
   if (!handoff) {
     agent.attachments = [];
     agent.image = '';
+    agent.photos = [];
   }
   agent.state = 'idle';
   busy.set(agent.id, run);
   if (!handoff) setDraft(agent, '', false);
-  else saveView();
-  closePopover();
+  else saveRunWorkspace(workspace);
+  if (workspaceVisible(workspace)) closePopover();
   renderGlobal();
   updateAgentControls(agent);
   renderTranscript(agent);
@@ -904,17 +1480,31 @@ async function submit(agent, handoff) {
     if (!run.frame) run.frame = requestAnimationFrame(() => {
       run.frame = 0;
       renderTranscript(agent);
-      if (delegatedBy) renderWorkerMonitor();
+      if (workspaceVisible(workspace) && (delegatedBy || run.nativeChanged)) renderWorkerMonitor();
+      run.nativeChanged = false;
     });
   };
   const handle = (event) => {
-    if (event.type === 'resume' && event.id && !delegatedBy) { agent.resume = event.id; agent.transferHistory = false; saveView(); }
+    if (event.type === 'stage') setRunStage(run, event.stage);
+    if (event.type === 'resume' && event.id && !delegatedBy) { agent.resume = event.id; agent.forkFrom = null; agent.transferHistory = false; saveRunWorkspace(workspace); }
+    if (event.type === 'checkpoint' && !delegatedBy) run.checkpoint = { threadId: event.threadId, lastTurnId: event.lastTurnId };
+    if (event.type === 'limits') {
+      usageReports.set(agent.provider, { windows: event.windows, updatedAt: event.updatedAt });
+      for (const member of agents) if (member.provider === agent.provider) updateUsageControl(member);
+    }
+    if (event.type === 'context') {
+      run.contextUsage = { used: event.used, capacity: event.capacity, model: agent.model, provider: agent.provider };
+      if (!delegatedBy) agent.contextUsage = run.contextUsage;
+      updateUsageControl(agent);
+    }
     if (event.type === 'delegate') void handleWorkerRequest(agent, run, event);
+    if (event.type === 'nativeWorker') updateNativeWorker(agent, run, event);
+    if (event.type === 'steering') { run.canSteer = event.ready; renderMessageQueue(agent, layouts.get(agent.id)?.queue); }
     if (event.type === 'goal') {
       agent.goalStatus = event.status;
       agent.sentGoal = goal;
       updateAgentControls(agent);
-      saveView();
+      saveRunWorkspace(workspace);
     }
     if (event.type === 'text' && typeof event.text === 'string') {
       const id = `${turn}:${event.id ?? 'reply'}`;
@@ -927,14 +1517,21 @@ async function submit(agent, handoff) {
       }
       if (message.text.length < 180_000) message.text += event.text;
       run.activity = '';
+      run.stageAt = null;
     }
     if (event.type === 'plan') run.steps = event.steps;
     if (event.type === 'activity') {
-      run.activity = event.text || run.activity;
+      if (event.text) { run.activity = event.text; run.stageAt = null; }
       if (event.refresh && editorProject === agent.project) checkEditorChanges();
     }
     if (event.type === 'notice' && event.text) agent.messages.push({ id: crypto.randomUUID(), turn, role: 'notice', text: event.text });
-    if (event.type === 'approval') run.approvals.set(event.requestId, event);
+    if (event.type === 'approval') {
+      run.approvals.set(event.requestId, event);
+      if (event.nativeId) run.nativeChanged = true;
+      run.activity = event.kind === 'input' ? 'Yanıt bekleniyor…' : 'Onay bekliyor';
+      run.stageAt = null;
+      if (!workspaceVisible(workspace)) toast(t('{project} projesi arka planda yanıt bekliyor.', { project: projectOf(workspace.id)?.name || t('Proje') }));
+    }
     if (event.type === 'error') {
       run.done = true;
       run.problem = event.message;
@@ -953,7 +1550,7 @@ async function submit(agent, handoff) {
   };
   try {
     const chromeTab = agent.chromeTab?.model === modelKey(agent) ? agent.chromeTab.id : '';
-    const response = await request('turn', { method: 'POST', raw: true, signal: stream.signal, body: { id: agent.id, provider: agent.provider, project: agent.project, prompt, model: agent.model, effort: activeEffort(agent), mode, resume: delegatedBy ? '' : agent.resume, options: { ...profile(agent), fastMode: fastModeOn(agent), chromeTab, workers: team }, image, goal, resumeGoal } });
+    const response = await request('turn', { method: 'POST', raw: true, signal: stream.signal, body: { id: agent.id, turn, provider: agent.provider, project: agent.project, prompt, model: agent.model, effort: activeEffort(agent), mode, resume: delegatedBy ? '' : agent.resume, fork, fallbackHistory: fork ? priorConversation : undefined, options: { ...profile(agent), fastMode: fastModeOn(agent), chromeTab, workers: team }, image, photos, goal, resumeGoal } });
     if (run.stopRequested) stopTurn(agent);
     let buffer = '';
     for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
@@ -975,15 +1572,23 @@ async function submit(agent, handoff) {
     }
   } finally {
     cancelAnimationFrame(run.frame);
+    for (const job of run.nativeJobs.values()) if (workingJob(job)) job.status = 'unknown';
+    if (run.completed && run.checkpoint) {
+      const last = agent.messages.findLast((item) => item.turn === turn && ['user', 'assistant'].includes(item.role));
+      if (last?.role === 'assistant') last.checkpoint = run.checkpoint;
+    }
     busy.delete(agent.id);
     finishRun();
     syncAgentProjects();
     renderGlobal();
     updateAgentControls(agent);
     renderTranscript(agent);
-    saveView(true);
+    saveRunWorkspace(workspace, true);
     if (editorProject === run.project) { refreshTree(); checkEditorChanges(); }
-    if (run.completed && !run.stopRequested) runQueuedHandoff(agent);
+    if (run.completed && !run.stopRequested) {
+      await run.pendingSteer;
+      runMessageQueue(agent, workspace);
+    }
   }
   const result = [...run.outputs.values()].map((item) => item.text).join('\n\n') || run.steps?.map((step) => step.step).join('\n') || run.problem || '';
   return { status: run.completed ? 'completed' : run.cancelled || run.stopRequested ? 'cancelled' : 'failed', result: result.slice(0, 6000) };
@@ -1068,6 +1673,146 @@ function approvalPopover(anchor, agent) {
   ]);
 }
 
+const attachmentLimit = 26_000;
+const photoLimit = 850_000;
+const photoBytes = (photos = []) => photos.reduce((size, photo) => size + photo.data.length, 0);
+const mergedAttachments = (current, entry) => [...current.filter((item) => item.file !== entry.file), entry];
+const attachmentSize = (entries) => entries.reduce((size, item) => size + item.text.length, 0);
+
+function addTextAttachment(agent, entry) {
+  const merged = mergedAttachments(agent.attachments ?? [], entry);
+  const remaining = attachmentLimit - attachmentSize(merged.slice(0, -1));
+  if (merged.length > 6 || remaining < 500) return false;
+  agent.attachments = [...merged.slice(0, -1), { ...entry, text: entry.text.slice(0, remaining) }];
+  return true;
+}
+
+function restoreQueuedAttachments(agent, item) {
+  const attachments = (item.attachments ?? []).reduce(mergedAttachments, agent.attachments ?? []);
+  const photos = [...(agent.photos ?? []), ...(item.photos ?? [])];
+  const image = agent.image || item.image;
+  if ((agent.image && item.image && agent.image !== item.image) || attachments.length > 6 || attachmentSize(attachments) > attachmentLimit ||
+      photos.length > 4 || photoBytes(photos) + (image?.length ?? 0) > 1_200_000) {
+    toast(t('Bu mesajın ek kapasitesi dolu.'));
+    return false;
+  }
+  Object.assign(agent, { attachments, photos, image });
+  return true;
+}
+
+async function readAttachmentText(file) {
+  const sample = await file.slice(0, attachmentLimit * 4).arrayBuffer();
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(sample, { stream: sample.byteLength < file.size });
+    if (!/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(text) && !text.startsWith('%PDF-')) return text;
+  } catch { /* Non-text files are saved as local attachments. */ }
+  return null;
+}
+
+async function encodePhoto(file, maxSize) {
+  if (file.size > 24_000_000) throw new Error(t('Görsel çok büyük.'));
+  const bitmap = await createImageBitmap(file);
+  try {
+    const canvas = el('canvas');
+    const context = canvas.getContext('2d');
+    let scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+    while (scale * Math.max(bitmap.width, bitmap.height) >= Math.min(120, Math.max(bitmap.width, bitmap.height))) {
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const png = canvas.toDataURL('image/png').split(',')[1];
+      if (png && png.length <= maxSize) return { mimeType: 'image/png', data: png };
+      context.globalCompositeOperation = 'destination-over';
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      const jpeg = canvas.toDataURL('image/jpeg', .8).split(',')[1];
+      if (jpeg && jpeg.length <= maxSize) return { mimeType: 'image/jpeg', data: jpeg };
+      scale *= .7;
+    }
+    throw new Error(t('Görsel çok büyük.'));
+  } finally { bitmap.close(); }
+}
+
+async function importComposerFiles(agent, files) {
+  if (agent.attaching || agent.branchSwitching || switchingProject) return;
+  const project = agent.project;
+  const branch = activeBranch(agent);
+  const current = () => agentOf(agent.id) === agent && agent.project === project && activeBranch(agent) === branch && !agent.branchSwitching && !switchingProject;
+  agent.attaching = true;
+  updateAgentControls(agent);
+  const rejected = [];
+  try {
+    for (const file of files.slice(0, 10)) {
+      if (!current()) break;
+      const name = file.name.replace(/[\r\n]/g, ' ').slice(0, 240) || t('Yapıştırılan görsel');
+      try {
+        if (file.type.startsWith('image/') || /\.(?:png|jpe?g|webp|gif|bmp|avif|ico)$/i.test(name)) {
+          const photos = agent.photos ?? [];
+          if (catalogModel(agent)?.supportsVision === false) throw new Error(t('Bu model görsel kabul etmiyor.'));
+          const remaining = photoLimit - photoBytes(photos) - (agent.image?.length ?? 0);
+          if (photos.length >= 4 || remaining < 12_000) throw new Error(t('Bu mesajın ek kapasitesi dolu.'));
+          const picture = await encodePhoto(file, Math.min(remaining, files.length > 1 ? 210_000 : 480_000));
+          if (current()) agent.photos = [...(agent.photos ?? []), { name, ...picture }];
+        } else {
+          let text = await readAttachmentText(file);
+          if (!current()) break;
+          if (text === null) {
+            if (file.size > 12_000_000) throw new Error(t('Dosya eklemek için en fazla 12 MB olabilir.'));
+            const { path } = await request(query('file/attachment', { project, name }), { method: 'POST', body: file });
+            text = t('Eklenen yerel dosya. İçeriği okumak için şu dosya yolunu kullan:\n{path}', { path });
+          }
+          if (current() && !addTextAttachment(agent, { file: name, text })) throw new Error(t('Bu mesajın ek kapasitesi dolu.'));
+        }
+      } catch (error) {
+        const reason = error instanceof DOMException ? t('Görsel okunamadı.') : error.message;
+        rejected.push(`${name} · ${reason}`);
+      }
+    }
+    if (files.length > 10) rejected.push(t('Bu mesajın ek kapasitesi dolu.'));
+    if (current() && rejected.length) toast(rejected.join('\n'));
+  } finally {
+    agent.attaching = false;
+    if (current()) updateAgentControls(agent);
+  }
+}
+
+function bindComposerAttachments(agent, composer, prompt) {
+  const hasFiles = (transfer) => !!transfer && [...transfer.types].includes('Files');
+  let dragDepth = 0;
+  const attach = (event, transfer) => {
+    const files = [...(transfer?.files ?? [])];
+    if (!files.length && transfer?.items) for (const item of transfer.items) {
+      const file = item.kind === 'file' && item.getAsFile();
+      if (file) files.push(file);
+    }
+    if (!files.length) return;
+    event.preventDefault();
+    void importComposerFiles(agent, files);
+  };
+  prompt.addEventListener('paste', (event) => attach(event, event.clipboardData));
+  composer.addEventListener('dragenter', (event) => {
+    if (!hasFiles(event.dataTransfer)) return;
+    dragDepth += 1;
+    composer.classList.add('drop-ready');
+  });
+  composer.addEventListener('dragover', (event) => {
+    if (!hasFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  });
+  composer.addEventListener('dragleave', () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (!dragDepth) composer.classList.remove('drop-ready');
+  });
+  composer.addEventListener('drop', (event) => {
+    dragDepth = 0;
+    composer.classList.remove('drop-ready');
+    if (!hasFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    attach(event, event.dataTransfer);
+  });
+}
+
 function attachmentDialog(agent) {
   openDialog(t('Dosya ve klasörler'), (body, close) => {
     const form = el('form', 'dialog-body');
@@ -1083,10 +1828,7 @@ function attachmentDialog(agent) {
     const add = el('button', 'button-primary', t('Ekle'));
     add.type = 'submit';
     function apply(entry) {
-      const current = (agent.attachments || []).filter((item) => item.file !== entry.file);
-      const remaining = 26_000 - current.reduce((total, item) => total + item.text.length, 0);
-      if (remaining < 500 || current.length >= 6) { error.textContent = t('Bu mesajın ek kapasitesi dolu.'); return; }
-      agent.attachments = [...current, { ...entry, text: entry.text.slice(0, remaining) }];
+      if (!addTextAttachment(agent, entry)) { error.textContent = t('Bu mesajın ek kapasitesi dolu.'); return; }
       close();
       updateAgentControls(agent);
     }
@@ -1171,14 +1913,20 @@ function sketchDialog(agent) {
     canvas.onpointermove = (event) => { if (pointer === event.pointerId) { context.lineTo(...point(event)); context.stroke(); } };
     canvas.onlostpointercapture = () => { pointer = undefined; };
     clear.onclick = reset;
-    add.onclick = () => { agent.image = canvas.toDataURL('image/png').split(',')[1]; close(); updateAgentControls(agent); };
+    add.onclick = () => {
+      const image = canvas.toDataURL('image/png').split(',')[1];
+      if (image.length + photoBytes(agent.photos) > 1_200_000) { toast(t('Bu mesajın ek kapasitesi dolu.')); return; }
+      agent.image = image;
+      close();
+      updateAgentControls(agent);
+    };
     body.append(canvas, el('div', 'dialog-actions', clear, add));
   });
 }
 
 function positionPopover() {
   if (!popAnchor || $('popover').hidden) return;
-  const rect = popAnchor.getBoundingClientRect();
+  const rect = popPoint ? { left: popPoint.x, top: popPoint.y, bottom: popPoint.y } : popAnchor.getBoundingClientRect();
   const pop = $('popover');
   const below = innerHeight - rect.bottom - 12;
   const above = rect.top - 10;
@@ -1188,9 +1936,10 @@ function positionPopover() {
   pop.style.top = `${up ? rect.top - pop.offsetHeight - 5 : rect.bottom + 5}px`;
 }
 
-function openPopover(anchor, build, className = '', focus = true) {
+function openPopover(anchor, build, className = '', focus = true, point) {
   if (popAnchor === anchor && !$('popover').hidden) { closePopover(); return; }
   popAnchor = anchor;
+  popPoint = point;
   const pop = $('popover');
   pop.className = `popover ${className}`;
   pop.replaceChildren(...build());
@@ -1203,7 +1952,7 @@ function closePopover(returnFocus = false) {
   const anchor = popAnchor;
   anchor?.removeAttribute('aria-activedescendant');
   if (anchor?.classList.contains('prompt')) anchor.removeAttribute('aria-controls');
-  popAnchor = popRender = null;
+  popAnchor = popRender = popPoint = null;
   $('popover').hidden = true;
   if (returnFocus && anchor !== document.activeElement) anchor?.focus({ preventScroll: true });
 }
@@ -1230,6 +1979,7 @@ function modelPopover(anchor, agent) {
           if (agent.provider !== provider) {
             agent.transferHistory = agent.messages.length > 0;
             agent.resume = '';
+            agent.forkFrom = null;
             agent.sentGoal = '';
             agent.goalStatus = '';
           }
@@ -1347,7 +2097,7 @@ function closeAgent(agent) {
     confirm.onclick = () => {
       agents.splice(agents.indexOf(agent), 1);
       layouts.delete(agent.id);
-      queuedHandoffs.delete(agent.id);
+      messageQueues.delete(agent.id);
       orchestration.workerIds = orchestration.workerIds.filter((id) => id !== agent.id);
       if (orchestration.leaderId === agent.id) {
         orchestration.leaderId = '';
@@ -1392,15 +2142,11 @@ function handoffDialog(source) {
       const target = agentOf(destination.value);
       const text = content.value.trim().slice(0, 30_000);
       if (!target || !text) return;
-      if (queuedHandoffs.has(target.id)) { toast(t('Bu ajan için bir aktarım zaten sırada.')); return; }
       close();
       selectAgent(target);
-      const pending = { source: source.name, text, target: handoffTarget(target) };
-      if (shouldQueue(target)) {
-        queuedHandoffs.set(target.id, pending);
-        updateAgentControls(target);
-        saveView();
-        toast(t('{agent} için sıraya alındı.', { agent: target.name }));
+      const pending = { id: crypto.randomUUID(), source: source.name, text, target: handoffTarget(target) };
+      if (shouldQueue(target) || messageQueues.has(target.id)) {
+        if (enqueue(target, pending)) toast(t('{agent} için sıraya alındı.', { agent: target.name }));
       } else submit(target, pending);
     };
     body.append(field(t('Hedef ajan'), destination), field(t('Aktarılacak içerik'), content), el('div', 'dialog-actions', add, send));
@@ -1450,8 +2196,99 @@ function connectionsDialog() {
     };
     const done = button('button-primary', '', t('Tamam'));
     done.onclick = close;
-    body.append(el('p', '', t('Konsey, bilgisayarındaki komut satırı araçlarını ve mevcut oturumlarını kullanır. Aşağıdaki komutlarla terminalden bağlanabilirsin.')), rows, el('div', 'dialog-actions', refresh, done));
+    const integrations = button('secondary-button', '', icon('settings'), t('Entegrasyonlar'));
+    integrations.onclick = integrationsDialog;
+    body.append(el('p', '', t('Konsey, bilgisayarındaki komut satırı araçlarını ve mevcut oturumlarını kullanır. Aşağıdaki komutlarla terminalden bağlanabilirsin.')), rows, el('div', 'dialog-actions', integrations, refresh, done));
     renderConnections();
+  });
+}
+
+function integrationsDialog() {
+  const project = editorProject;
+  openDialog(t('Entegrasyonlar'), (body) => {
+    const provider = el('select', '', ...Object.entries(providers).map(([id, value]) => option(id, value.name)));
+    provider.id = 'integration-provider';
+    provider.value = selected()?.provider || 'codex';
+    const kind = el('select', '', option('mcp', 'MCP'), option('skill', 'Skill'), option('plugin', t('Eklenti')));
+    kind.id = 'integration-type';
+    const form = el('form', 'integration-form');
+    body.append(el('small', 'integration-project', projectOf(project)?.name), field(t('Sağlayıcı'), provider), field(t('Entegrasyon türü'), kind), form);
+
+    function render() {
+      const providerId = provider.value;
+      const kindId = kind.value;
+      const controls = el('fieldset', 'integration-fields');
+      const status = el('p', 'integration-status');
+      status.setAttribute('role', 'status');
+      const servers = el('ul', 'integration-servers');
+      const showServers = (list) => {
+        servers.hidden = !list.length;
+        servers.replaceChildren(...list.map((entry) => el('li', '', entry.name, el('small', '', entry.transport === 'http' ? 'HTTP' : 'stdio'))));
+      };
+      const save = async (config) => {
+        status.classList.remove('dialog-error');
+        status.textContent = t('Ekleniyor…');
+        controls.disabled = provider.disabled = kind.disabled = true;
+        try {
+          const result = await request('integrations', { method: 'POST', body: { project, provider: providerId, kind: kindId, ...config } });
+          if (result.servers) showServers(result.servers);
+          if (result.skill) refreshTree();
+          status.textContent = result.needsAuth ? t('Eklenti kuruldu. Bağlı servis için oturum açman gerekiyor.') :
+            result.skill?.path ?? (result.skill === null ? '' : t('Eklendi. Sonraki ajan turunda kullanılabilir.'));
+        } catch (error) { status.classList.add('dialog-error'); status.textContent = error.message; }
+        finally { controls.disabled = provider.disabled = kind.disabled = false; }
+      };
+      const add = button('button-primary', '', t(kindId === 'plugin' ? 'Kur' : 'Ekle'));
+      add.type = 'submit';
+      let payload;
+      if (kindId === 'mcp') {
+        const name = el('input');
+        name.required = true;
+        name.maxLength = 64;
+        name.pattern = '[A-Za-z0-9_\\-]+';
+        const transport = el('select', '', option('http', 'HTTP'), option('stdio', 'stdio'));
+        const url = el('input');
+        url.type = 'url';
+        url.placeholder = 'https://example.com/mcp';
+        const command = el('input');
+        const args = el('textarea');
+        args.rows = 3;
+        const remote = field(t('MCP adresi'), url);
+        const local = el('div', 'integration-fields', field(t('Çalıştırılacak program'), command), field(t('Her satıra bir bağımsız değişken'), args));
+        const showTransport = () => {
+          const stdio = transport.value === 'stdio';
+          remote.hidden = url.disabled = command.required = stdio;
+          local.hidden = command.disabled = args.disabled = url.required = !stdio;
+        };
+        transport.onchange = showTransport;
+        showTransport();
+        controls.append(servers, field(t('Sunucu adı'), name), field(t('Bağlantı türü'), transport), remote, local);
+        payload = () => ({ name: name.value.trim(), transport: transport.value, url: url.value.trim(), command: command.value.trim(),
+          args: args.value.split(/\r?\n/).filter((line) => line.length) });
+        request(query('integrations', { project, provider: providerId })).then(({ servers: list }) => {
+          if (servers.isConnected) showServers(list);
+        }).catch((error) => { if (servers.isConnected) { status.classList.add('dialog-error'); status.textContent = error.message; } });
+      } else if (kindId === 'skill') {
+        const folder = el('input');
+        folder.required = true;
+        const browse = button('secondary-button', '', icon('folder'), t('Klasörden içe aktar'));
+        browse.onclick = () => save({ browse: true });
+        controls.append(field(t('SKILL.md içeren klasör'), folder), browse);
+        payload = () => ({ folder: folder.value.trim() });
+      } else {
+        const reference = el('input');
+        reference.required = true;
+        reference.placeholder = providerId === 'antigravity' ? 'plugin-name' : 'plugin-name@marketplace';
+        controls.append(field(t('Eklenti adı'), reference), el('small', '', t(providerId === 'claude' ?
+          'Claude Code eklentiyi bu proje için yerel olarak kurar.' : 'Eklenti sağlayıcının kendi kurulum alanına eklenir.')));
+        payload = () => ({ reference: reference.value.trim() });
+      }
+      controls.append(el('div', 'dialog-actions', add));
+      form.replaceChildren(controls, status);
+      form.onsubmit = (event) => { event.preventDefault(); void save(payload()); };
+    }
+    provider.onchange = kind.onchange = render;
+    render();
   });
 }
 
@@ -1546,10 +2383,45 @@ async function refreshCatalogs(force = false) {
 }
 
 function projectMenu() {
-  openPopover($('workspace-button'), () => [el('div', 'popover-heading', t('Çalışma alanı klasörleri')), ...projects.map((project) => menuButton('folder', project.name, () => switchEditorProject(project), { checked: project.id === editorProject })), menuButton('plus', t('Proje klasörü aç'), () => projectDialog())]);
+  openPopover($('workspace-button'), () => [el('div', 'popover-heading', t('Çalışma alanı klasörleri')), ...projects.map((project) => {
+    const runs = [...busy.values()].filter((run) => run.workspace.id === project.id);
+    const approvals = runs.reduce((count, run) => count + run.approvals.size, 0);
+    const detail = [runs.length && t('{count} çalışıyor', { count: runs.length }), approvals && t('{count} onay bekliyor', { count: approvals })].filter(Boolean);
+    const item = menuButton('folder', project.name, () => switchEditorProject(project), { checked: project.id === editorProject });
+    if (detail.length) item.querySelector('.menu-fill').append(el('small', 'project-activity', detail.join(' · ')));
+    return item;
+  }), menuButton('plus', t('Proje klasörü aç'), () => projectDialog())]);
 }
 
-async function switchEditorProject(project) {
+async function transitionWorkspace(change, keepRunning = false) {
+  if (switchingProject) return;
+  switchingProject = true;
+  renderGlobal();
+  try {
+    const running = keepRunning ? [] : agents.flatMap((agent) => busy.has(agent.id) ? [[agent, busy.get(agent.id)]] : []);
+    for (const [agent, run] of running) if (!run.stopRequested) void stopTurn(agent);
+    const abortStreams = setTimeout(() => { for (const [, run] of running) run.stream.abort(); }, 7000);
+    try {
+      const drains = [...agents.map((agent) => agent.branchSwitching), ...running.flatMap(([, run]) => [run.settled, run.pendingSteer, ...run.jobs.map((job) => job.done)])];
+      await Promise.allSettled(drains);
+    } finally { clearTimeout(abortStreams); }
+    if (!await saveView(true)) throw new Error(t('Çalışma görünümü kaydedilemedi'));
+    await change();
+    layouts.clear();
+    $('orchestrator-select').replaceChildren();
+    $('orchestration-monitor').replaceChildren();
+    syncAgentProjects();
+    renderAgents();
+    if (!await saveView(true)) toast(t('Çalışma görünümü kaydedilemedi'));
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    switchingProject = false;
+    renderGlobal();
+  }
+}
+
+function switchEditorProject(project, keepRunning) {
   if (!project || switchingProject) return;
   if (editorProject === project.id) {
     for (const agent of agents) agent.projectOverride = false;
@@ -1560,26 +2432,20 @@ async function switchEditorProject(project) {
     saveView(true);
     return;
   }
-
-  switchingProject = true;
-  renderGlobal();
-  try {
-    const running = [...busy.entries()];
-    for (const [id, run] of running) if (!run.stopRequested) void stopTurn(agentOf(id));
-    const abortStreams = setTimeout(() => { for (const [, run] of running) run.stream.abort(); }, 7000);
-    try {
-      const drains = running.flatMap(([, run]) => [run.settled, ...run.jobs.map((job) => job.done)]);
-      await Promise.allSettled(drains);
-    } finally { clearTimeout(abortStreams); }
-    if (!await saveView(true)) throw new Error(t('Çalışma görünümü kaydedilemedi'));
-    workspaceCache.set(editorProject, { agents, selectedId, viewMode, orchestration, queuedHandoffs, rightPanel, activeFile: openTab()?.file });
-    const incoming = workspaceCache.get(project.id) ?? readWorkspace((await request(query('workspace', { project: project.id }))).workspace, project.id);
+  if (keepRunning === undefined && agents.some((agent) => busy.has(agent.id))) {
+    return openDialog(t('Projeyi değiştir'), (body, close) => {
+      const stop = button('secondary-button', '', t('Durdur ve geç'));
+      const keep = button('button-primary', '', t('Arka planda çalışır bırak'));
+      stop.onclick = () => { close(); void switchEditorProject(project, false); };
+      keep.onclick = () => { close(); void switchEditorProject(project, true); };
+      body.append(el('p', '', t('{project} projesine geçiliyor.', { project: project.name })), el('div', 'dialog-actions', stop, keep));
+    });
+  }
+  return transitionWorkspace(async () => {
+    workspaceCache.set(editorProject, currentWorkspace());
+    const incoming = workspaceCache.get(project.id) ?? readProjectWorkspace((await request(query('workspace', { project: project.id }))).workspace, project.id);
     editorProject = project.id;
-    ({ agents, selectedId, viewMode, orchestration, queuedHandoffs, rightPanel } = incoming);
-    layouts.clear();
-    $('orchestrator-select').replaceChildren();
-    $('orchestration-monitor').replaceChildren();
-    syncAgentProjects();
+    ({ agents, selectedId, viewMode, orchestration, messageQueues, teamId, teamList, teamCache, rightPanel } = incoming);
     $('tree-search').value = '';
     searchVersion++;
     fileSelection++;
@@ -1587,16 +2453,91 @@ async function switchEditorProject(project) {
     const tab = (file && tabs.get(keyFor(editorProject, file))) || [...tabs.values()].findLast((item) => item.project === editorProject);
     setActiveTab(tab?.key || null);
     inspector.select(rightPanel, false);
-    renderAgents();
     refreshTree();
     if (!tab && file) await openFile(editorProject, file, false);
-    if (!await saveView(true)) toast(t('Çalışma görünümü kaydedilemedi'));
-  } catch (error) {
-    toast(error.message);
-  } finally {
-    switchingProject = false;
-    renderGlobal();
-  }
+  }, keepRunning);
+}
+
+function renderTeams() {
+  const team = teamList.find((item) => item.id === teamId);
+  const menu = $('team-menu');
+  menu.replaceChildren(icon('folder'), el('span', '', teamName(team)));
+  menu.title = t('Ajan ekipleri');
+  menu.setAttribute('aria-label', menu.title);
+  $('agent-list').hidden = !!team?.collapsed;
+  $('team-folders').replaceChildren(...teamList.map((item) => {
+    const active = item.id === teamId;
+    const folder = button(`team-folder${active ? ' active' : ''}`, teamName(item),
+      icon(active && !item.collapsed ? 'down' : 'right'), icon('folder'), el('span', '', teamName(item)));
+    folder.setAttribute('aria-expanded', active && !item.collapsed);
+    folder.onclick = () => {
+      if (!active) { void switchTeam(item.id); return; }
+      item.collapsed = !item.collapsed;
+      renderTeams();
+      $('team-folders').querySelector('.active')?.focus();
+      saveView();
+    };
+    return folder;
+  }));
+  $('team-folders').inert = switchingProject;
+}
+
+function switchTeam(next, { create, remove } = {}) {
+  if (next === teamId || (!create && !teamList.some((item) => item.id === next))) return;
+  return transitionWorkspace(async () => {
+    const stored = teamCache.get(next) ?? readWorkspace(create ? null : (await request(query('team', { project: editorProject, team: next }))).team, editorProject);
+    teamCache.set(teamId, { agents, selectedId, viewMode, orchestration, messageQueues });
+    if (create) teamList.push(create);
+    if (remove) {
+      teamList = teamList.filter((item) => item.id !== remove);
+      teamCache.delete(remove);
+    }
+    teamId = next;
+    ({ agents, selectedId, viewMode, orchestration, messageQueues } = stored);
+  });
+}
+
+function teamMenu() {
+  openPopover($('team-menu'), () => [
+    el('div', 'popover-heading', t('Ajan ekipleri')),
+    ...teamList.map((team) => menuButton('folder', teamName(team), () => switchTeam(team.id), { checked: team.id === teamId })),
+    menuButton('plus', t('Yeni ekip'), () => teamDialog()),
+    menuButton('draw', t('Ekibi düzenle'), () => teamDialog(teamList.find((team) => team.id === teamId))),
+  ]);
+}
+
+function teamDialog(team) {
+  openDialog(t(team ? 'Ekibi düzenle' : 'Yeni ekip'), (body, close) => {
+    const form = el('form', 'team-form');
+    const name = el('input');
+    name.maxLength = 50;
+    name.required = true;
+    name.value = team ? teamName(team) : '';
+    const apply = el('button', 'button-primary', t(team ? 'Kaydet' : 'Ekibi oluştur'));
+    const remove = team && teamList.length > 1 ? button('secondary-button', '', t('Ekibi sil')) : null;
+    if (remove) remove.onclick = () => {
+      openDialog(t('Ekibi sil'), (dialogBody, dismiss) => {
+        const cancel = button('secondary-button', '', t('Vazgeç'));
+        cancel.onclick = () => { dismiss(); teamDialog(team); };
+        const confirm = button('button-primary', '', t('Ekibi sil'));
+        confirm.onclick = () => { dismiss(); void switchTeam(teamList.find((item) => item.id !== team.id).id, { remove: team.id }); };
+        dialogBody.append(el('p', '', t('{team} ekibi ve sohbetleri silinecek.', { team: teamName(team) })), el('div', 'dialog-actions', cancel, confirm));
+      });
+    };
+    form.append(field(t('Ekip adı'), name), el('div', 'dialog-actions', remove, apply));
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      if (!name.value.trim()) return;
+      close();
+      if (team) { team.name = name.value.trim(); renderTeams(); saveView(true); }
+      else {
+        const group = { id: crypto.randomUUID(), name: name.value.trim(), collapsed: false };
+        void switchTeam(group.id, { create: group });
+      }
+    };
+    body.append(form);
+  });
+  $('dialog').querySelector('input').focus();
 }
 
 async function fetchFolder(project, directory, force = false) {
@@ -1622,6 +2563,22 @@ async function refreshTree() {
   } catch (error) { if (editorProject === project) $('file-tree').replaceChildren(el('div', 'tree-empty', error.message)); }
 }
 
+function bindFileMenu(row, project, file) {
+  if (!fileActions) return;
+  row.oncontextmenu = (event) => {
+    event.preventDefault();
+    const point = event.button === 2 ? { x: event.clientX, y: event.clientY } : undefined;
+    const open = async (action) => {
+      try { await request('file/open', { method: 'POST', body: { project, file, action } }); }
+      catch (error) { toast(error.message); }
+    };
+    openPopover(row, () => [
+      menuButton('corner', t('Varsayılan uygulamayla aç'), () => open('open')),
+      menuButton('folder', t('Dosya Gezgini’nde aç'), () => open('reveal')),
+    ], 'file-menu', true, point);
+  };
+}
+
 function renderTree() {
   const project = editorProject;
   const search = $('tree-search').value.trim();
@@ -1635,6 +2592,7 @@ function renderTree() {
         const rows = files.map((file) => {
           const row = button('tree-row search-file', file, fileIcon(file), el('span', 'tree-name', file));
           row.onclick = () => openFile(project, file);
+          bindFileMenu(row, project, file);
           return row;
         });
         if (truncated) rows.push(el('div', 'tree-empty', t('Aramayı daraltarak daha fazla sonuç bulabilirsin.')));
@@ -1654,6 +2612,7 @@ function renderTree() {
         el('span', 'chev', item.folder ? icon(isOpen ? 'down' : 'right') : null), item.folder ? el('span', 'file-icon', icon('folder')) : fileIcon(item.file), el('span', 'tree-name', item.name));
       row.style.setProperty('--level', level);
       if (item.folder) row.setAttribute('aria-expanded', isOpen);
+      bindFileMenu(row, project, item.file);
       row.onclick = async () => {
         if (!item.folder) {
           if (await openFile(project, item.file)) $('app').classList.remove('sidebar-open');
@@ -1839,6 +2798,7 @@ function newFileDialog() {
 function bindApp() {
   for (const node of document.querySelectorAll('[data-icon]')) node.prepend(icon(node.dataset.icon));
   $('workspace-button').onclick = projectMenu;
+  $('team-menu').onclick = teamMenu;
   $('add-project').onclick = () => projectDialog();
   $('connections').onclick = connectionsDialog;
   $('settings').onclick = appearanceDialog;
@@ -1880,9 +2840,16 @@ function bindApp() {
   });
   window.addEventListener('resize', positionPopover);
   window.addEventListener('focus', checkEditorChanges);
+  window.setInterval(() => {
+    if (document.hidden) return;
+    for (const [id, run] of busy) {
+      const elapsed = layouts.get(id)?.transcript.querySelector('.activity-elapsed');
+      if (elapsed && run.stageAt != null) elapsed.textContent = elapsedStage(run);
+    }
+  }, 1000);
   window.setInterval(() => { if (!document.hidden) checkEditorChanges(); }, 2500);
   window.addEventListener('beforeunload', (event) => {
-    if ([...tabs.values()].some(isDirty) || busy.size || queuedHandoffs.size || switchingProject) { event.preventDefault(); event.returnValue = ''; }
+    if ([...tabs.values()].some(isDirty) || busy.size || switchingProject || agents.some((agent) => agent.branchSwitching)) { event.preventDefault(); event.returnValue = ''; }
   });
   const grip = $('resizer');
   function resize(value) {
@@ -1910,6 +2877,7 @@ async function init() {
     const state = await request('state');
     projects = state.projects;
     availableTools = state.tools || [];
+    fileActions = !!state.fileActions;
     const view = state.view || {};
     setLocale(view.locale);
     localizePage();
@@ -1917,7 +2885,7 @@ async function init() {
     if (['terminal', 'standard'].includes(view.appearance?.mode)) appearance.mode = view.appearance.mode;
     for (const mode of ['terminal', 'standard']) if (Object.hasOwn(palettes, view.appearance?.palettes?.[mode])) appearance.palettes[mode] = view.appearance.palettes[mode];
     editorProject = projectOf(view.editorProject)?.id || projects[0].id;
-    ({ agents, selectedId, viewMode, orchestration, queuedHandoffs, rightPanel } = readWorkspace(view, editorProject));
+    ({ agents, selectedId, viewMode, orchestration, messageQueues, teamId, teamList, teamCache, rightPanel } = readProjectWorkspace(view, editorProject));
     if (!Array.isArray(view.agents) && editorProject === 'demo') {
       agents.push(freshAgent('codex', editorProject), freshAgent('claude', editorProject));
       selectedId = agents[0].id;

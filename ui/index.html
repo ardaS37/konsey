@@ -24,6 +24,7 @@
       <aside class="sidebar" aria-label="Workspace explorer" data-i18n-aria-label="Çalışma gezgini">
         <div class="sidebar-block agents-section">
           <div class="section-label"><span data-i18n="AJANLAR">AGENTS</span><button id="sidebar-add-agent" class="icon-button small" data-icon="plus" title="New agent" data-i18n-title="Yeni ajan" aria-label="New agent" data-i18n-aria-label="Yeni ajan"></button></div>
+          <div id="team-folders" class="team-folders"></div>
           <div id="agent-list" class="agent-list"></div>
         </div>
         <div class="sidebar-block files-section">
@@ -36,7 +37,7 @@
       </aside>
       <section class="agent-area" aria-label="Agent workspace" data-i18n-aria-label="Ajan çalışma alanı">
         <div class="pane-bar agent-bar">
-          <div class="pane-title"><span data-icon="chat"></span><h1 data-i18n="Ajanlar">Agents</h1><span id="running-count" class="running-count" hidden></span></div>
+          <div class="pane-title"><span data-icon="chat"></span><h1 data-i18n="Ajanlar">Agents</h1><button id="team-menu" class="team-menu icon-button" type="button"></button><span id="running-count" class="running-count" hidden></span></div>
           <div class="pane-actions">
             <div class="segmented" role="group" aria-label="Agent layout" data-i18n-aria-label="Ajan görünümü">
               <button id="view-single" type="button" title="Single agent" data-i18n-title="Tek ajan" aria-label="Single agent" data-i18n-aria-label="Tek ajan" data-icon="single"></button>
