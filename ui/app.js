@@ -28,6 +28,7 @@ const paths = {
   codex: '<path d="M12 3a4 4 0 0 1 4 3 4 4 0 0 1 3 6 4 4 0 0 1-3 6 4 4 0 0 1-8 0 4 4 0 0 1-3-6 4 4 0 0 1 3-6 4 4 0 0 1 4-3Z"/><path d="m12 8 3.5 2v4L12 16l-3.5-2v-4Z"/>',
   claude: '<path d="M12 2v20M2 12h20M5 5l14 14M5 19 19 5m-11-2 8 18M3 16l18-8"/>',
   antigravity: '<path d="M12 2c1 6 4 9 10 10-6 1-9 4-10 10-1-6-4-9-10-10 6-1 9-4 10-10Z" fill="currentColor" stroke="none"/>',
+  opencode: '<path d="M8 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h2m8-16h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-2"/><path d="M9 14l3-4 3 4"/>',
   checklist: '<rect x="4" y="4" width="16" height="17" rx="2"/><path d="m7 9 1 1 2-2m3 1h4m-10 6 1 1 2-2m3 1h4"/>',
   bolt: '<path d="m13 2-8 12h6l-1 8 9-12h-6l1-8Z"/>',
   speed: '<path d="M5 19a9 9 0 1 1 14 0H5ZM12 13l4-4"/><circle cx="12" cy="13" r="1"/>',
@@ -74,6 +75,7 @@ const providers = {
   codex: { name: 'Codex', login: 'codex login' },
   claude: { name: 'Claude Code', login: 'claude auth login' },
   antigravity: { name: 'Antigravity', login: 'agy' },
+  opencode: { name: 'OpenCode', login: 'opencode auth login' },
 };
 const effortLabels = { '': 'Otomatik', none: 'Yok', minimal: 'Asgari', low: 'Düşük', medium: 'Orta', high: 'Yüksek', xhigh: 'Çok yüksek', max: 'En yüksek' };
 const statusLabels = { ready: 'CLI bağlı', login: 'Oturum açılmalı', missing: 'CLI bulunamadı', unknown: 'Durum doğrulanamadı', loading: 'Kontrol ediliyor' };
@@ -94,7 +96,10 @@ const modelProfiles = new Map();
 const palettes = { dark: 'True Dark', konsey: 'Konsey', darcula: 'Darcula', dracula: 'Dracula', nord: 'Nord', graphite: 'Grafit', amber: 'Kehribar', blue: 'Gece mavisi', green: 'Fosfor' };
 let appearance = { mode: 'terminal', palettes: { terminal: 'dark', standard: 'graphite' } };
 let availableTools = [];
+let platform = '';
 const catalogs = {};
+const openCodeCatalogs = new Map();
+const openCodeCatalogReads = new Map();
 const usageReports = new Map();
 const usageReads = new Map();
 const contextReads = new WeakMap();
@@ -136,7 +141,8 @@ const selected = () => agentOf(selectedId);
 const openTab = () => tabs.get(activeFile);
 const keyFor = (project, file) => `${project}:${file}`;
 const filename = (file) => file.split('/').at(-1);
-const catalogModel = (agent) => (catalogs[agent.provider]?.models ?? []).find((entry) => entry.id === agent.model);
+const providerCatalog = (provider, project = editorProject) => provider === 'opencode' ? openCodeCatalogs.get(project) : catalogs[provider];
+const catalogModel = (agent) => (providerCatalog(agent.provider, agent.project)?.models ?? []).find((entry) => entry.id === agent.model);
 const modelLabel = (agent) => t(catalogModel(agent)?.name || agent.modelName || 'Varsayılan model');
 const isDirty = (tab) => tab && tab.text !== tab.disk;
 const modelKey = (agent) => JSON.stringify([agent.provider, agent.model]);
@@ -161,13 +167,13 @@ function saveModelOption(agent, key, value) {
 }
 
 function freshAgent(provider, project, name) {
-  const models = catalogs[provider]?.models ?? [];
+  const models = providerCatalog(provider, project)?.models ?? [];
   const first = models.find((model) => model.isDefault) || (provider === 'claude' ? models[0] : null);
   return { id: crypto.randomUUID(), name: name || providers[provider].name, provider, project, projectOverride: false, model: first?.id ?? '', modelName: first?.name ?? '', effort: first?.defaultEffort ?? '', mode: 'code', messages: [], draft: '', resume: '', state: 'idle' };
 }
 
 function resetAgentContext(agent) {
-  Object.assign(agent, { resume: '', forkFrom: null, contextUsage: null, attachments: [], image: '', photos: [], chromeTab: null, sentGoal: '', goalStatus: '', resumeGoal: false });
+  Object.assign(agent, { resume: '', forkFrom: null, contextUsage: null, sessionCost: null, attachments: [], image: '', photos: [], chromeTab: null, sentGoal: '', goalStatus: '', resumeGoal: false });
 }
 
 function setAgentProject(agent, project) {
@@ -243,9 +249,9 @@ const workspaceAgent = (workspace, id) => liveWorkspace(workspace).agents.find((
 function workspaceSnapshot(workspace) {
   const { selectedId, viewMode, rightPanel, activeFile, teamId, teamList, orchestration } = workspace;
   return {
-    agents: workspace.agents.map(({ id, name, provider, project, projectOverride, model, modelName, effort, mode, messages, draft, resume, transferHistory, goal, sentGoal, goalStatus, branchId, branches, forkFrom, contextUsage }) => ({
+    agents: workspace.agents.map(({ id, name, provider, project, projectOverride, model, modelName, effort, mode, messages, draft, resume, transferHistory, goal, sentGoal, goalStatus, branchId, branches, forkFrom, contextUsage, sessionCost }) => ({
       id, name, provider, project, projectOverride, model, modelName, effort, mode, draft: draft.slice(0, 60_000), resume, transferHistory, branchId, branches, forkFrom,
-      goal, sentGoal, goalStatus, contextUsage, messages: storedMessages(messages),
+      goal, sentGoal, goalStatus, contextUsage, sessionCost, messages: storedMessages(messages),
     })),
     selectedId, viewMode, rightPanel, activeFile, teamId, teamList: teamList.map((team) => ({ ...team })), messageQueues: [...workspace.messageQueues],
     orchestration: { leaderId: orchestration.leaderId, workerIds: orchestration.workerIds, jobs: orchestration.jobs.slice(-24).map(({ done, ...job }) => job) },
@@ -305,7 +311,7 @@ function renderGlobal() {
   for (const id of ['workspace-button', 'add-project', 'sidebar-add-agent']) $(id).disabled = switchingProject;
   document.querySelector('.agent-area').inert = switchingProject;
   $('agent-list').inert = switchingProject;
-  document.querySelector('.connection-dot').classList.toggle('ok', Object.values(catalogs).some((entry) => entry.status === 'ready'));
+  document.querySelector('.connection-dot').classList.toggle('ok', Object.keys(providers).some((id) => providerCatalog(id)?.status === 'ready'));
   const project = projectOf(editorProject);
   const background = new Set([...busy.values()].filter((run) => run.workspace.id !== editorProject).map((run) => run.workspace.id)).size;
   const backgroundCount = background ? el('small', 'project-activity', t('{count} arka planda', { count: background })) : null;
@@ -325,7 +331,7 @@ function renderGlobal() {
   $('agent-list').replaceChildren(...agents.map((agent) => {
     const row = button(`agent-row ${agent.id === selectedId ? 'active' : ''}`, `${agent.name} · ${projectOf(agent.project)?.name || ''}`,
       providerIcon(agent.provider), el('span', 'agent-label', el('strong', '', agent.name), el('small', '', [agent.id === orchestration.leaderId ? 'Orchestrator' : agent.name !== providers[agent.provider].name && providers[agent.provider].name, projectOf(agent.project)?.name || t('Proje')].filter(Boolean).join(' · '))),
-      el('span', `agent-dot ${busy.has(agent.id) ? 'running' : agent.state === 'error' ? 'error' : catalogs[agent.provider]?.status === 'ready' ? 'ready' : ''}`));
+      el('span', `agent-dot ${busy.has(agent.id) ? 'running' : agent.state === 'error' ? 'error' : providerCatalog(agent.provider, agent.project)?.status === 'ready' ? 'ready' : ''}`));
     row.setAttribute('aria-pressed', agent.id === selectedId);
     row.onclick = () => selectAgent(agent, true);
     return row;
@@ -725,7 +731,7 @@ function updateAgentControls(agent) {
   const chosenMode = activeMode(agent);
   const effort = composerTool('effort-toggle', 'bolt', `${t(effortLabels[chosenEffort] || chosenEffort)}${agent.provider === 'claude' && prefs.ultracode ? ' · Ultra' : ''}`, t('Düşünme seviyesi'));
   effort.onclick = () => openPopover(effort, () => {
-    const levels = catalogModel(agent)?.efforts ?? (agent.provider === 'antigravity' ? [] : ['low', 'medium', 'high', 'xhigh']);
+    const levels = catalogModel(agent)?.efforts ?? (['antigravity', 'opencode'].includes(agent.provider) ? [] : ['low', 'medium', 'high', 'xhigh']);
     return [el('div', 'popover-heading', t('Düşünme seviyesi')), ...['', ...levels].map((level) => menuButton('bolt', t(effortLabels[level] || level), () => saveModelOption(agent, 'effort', level), { checked: chosenEffort === level })),
       ...(agent.provider === 'claude' ? [el('div', 'popover-heading', 'Claude Code'), menuButton('sparkle', 'Ultracode', () => saveModelOption(agent, 'ultracode', !prefs.ultracode), { checked: prefs.ultracode, disabled: !levels.includes('xhigh') })] : [])];
   });
@@ -737,9 +743,9 @@ function updateAgentControls(agent) {
   ]);
   const actions = button('composer-tool tool-toggle', t('Araçlar ve ekler'), icon('plus'));
   actions.onclick = () => toolsPopover(actions, agent);
-  const permissions = button('composer-tool permissions-toggle', t('Onay ayarı · {setting}', { setting: t(approvalLabels[prefs.permissions]) }), icon('shield'));
-  permissions.classList.toggle('full-access', prefs.permissions === 'full');
-  permissions.onclick = () => approvalPopover(permissions, agent);
+  const permissions = button('composer-tool permissions-toggle', t(agent.provider === 'opencode' ? 'OpenCode ayarları' : 'Onay ayarı · {setting}', { setting: t(approvalLabels[prefs.permissions]) }), icon('shield'));
+  permissions.classList.toggle('full-access', agent.provider !== 'opencode' && prefs.permissions === 'full');
+  permissions.onclick = () => agent.provider === 'opencode' ? openCodeDialog() : approvalPopover(permissions, agent);
   const fast = supportsFastMode(agent) ? button('composer-tool fast-toggle', t(fastModeOn(agent) ? 'Fast Mode açık' : 'Fast Mode kapalı'), icon('speed')) : null;
   if (fast) {
     fast.setAttribute('aria-pressed', fastModeOn(agent));
@@ -750,7 +756,7 @@ function updateAgentControls(agent) {
   layout.controls.replaceChildren(model, effort, mode, el('span', 'composer-spacer'), el('div', 'composer-end', fast, actions, permissions, layout.steer, layout.stop, layout.send));
   updateSendControls(agent, layout);
   const status = pendingFolder(agent) ? t('Tur bitince çalışma klasörü · {project}', { project: projectOf(editorProject)?.name })
-    : running ? t('Ajan çalışıyor') : chosenMode === 'plan' ? t('Salt okunur planlama') : t(statusLabels[catalogs[agent.provider]?.status] || 'CLI bağlantısı kontrol ediliyor');
+    : running ? t('Ajan çalışıyor') : chosenMode === 'plan' ? t(agent.provider === 'opencode' ? 'Plan modu' : 'Salt okunur planlama') : t(statusLabels[providerCatalog(agent.provider, agent.project)?.status] || 'CLI bağlantısı kontrol ediliyor');
   layout.note.replaceChildren(el('span', '', status), layout.usage, el('span', 'keyboard-hint', el('kbd', '', '↵'),
     t(running || messageQueues.has(agent.id) ? ' kuyruğa ekle · ' : ' gönder · '),
     ...(running ? [el('kbd', '', 'Ctrl ↵'), t(' yönlendir · ')] : []), el('kbd', '', '⇧ ↵'), t(' yeni satır')));
@@ -785,12 +791,16 @@ function contextFor(agent) {
 const usageRatio = (value) => Math.min(1, Math.max(0, value));
 const usagePercent = (ratio) => new Intl.NumberFormat(getLocale(), { style: 'percent', maximumFractionDigits: 1 }).format(usageRatio(ratio));
 const tokenCount = (count) => new Intl.NumberFormat(getLocale()).format(count);
+const sessionCostFor = (agent) => busy.get(agent.id)?.sessionCost ?? (busy.get(agent.id)?.jobId ? null : agent.sessionCost);
+const usd = (amount) => new Intl.NumberFormat(getLocale(), { style: 'currency', currency: 'USD', maximumFractionDigits: 8 }).format(amount);
 
 function updateUsageControl(agent) {
   const control = layouts.get(agent.id)?.usage;
   if (!control) return;
   const context = contextFor(agent);
-  const label = context?.capacity ? t('Bağlam {percent}', { percent: usagePercent(context.used / context.capacity) }) : t('Kullanım');
+  const cost = sessionCostFor(agent);
+  const label = [context?.capacity ? t('Bağlam {percent}', { percent: usagePercent(context.used / context.capacity) }) : '',
+    cost && usd(cost.amount)].filter(Boolean).join(' · ') || t('Kullanım');
   control.replaceChildren(icon('speed'), el('span', '', label));
   control.title = t('Kullanım ve bağlam');
   control.setAttribute('aria-label', `${control.title} · ${label}`);
@@ -848,11 +858,13 @@ function usageMenu(anchor, agent) {
     const detail = context ? t('{used} token kullanıldı', { used: tokenCount(context.used) }) : t('Ajan bağlam verisi henüz yok.');
     const contextText = context?.capacity ? t('{used} / {capacity} token', { used: tokenCount(context.used), capacity: tokenCount(context.capacity) }) : detail;
     const contextLabel = t('Bağlam penceresi');
+    const cost = sessionCostFor(agent);
     refresh.disabled = usageReads.has(provider);
     panel.replaceChildren(
       el('div', 'usage-row', el('div', 'usage-row-title', el('span', '', contextLabel),
         context?.capacity ? el('strong', '', usagePercent(context.used / context.capacity)) : null),
       context?.capacity ? usageMeter(contextLabel, context.used / context.capacity) : null, el('small', '', contextText)),
+      ...(cost ? [el('div', 'usage-row', el('div', 'usage-row-title', el('span', '', t('Bildirilen oturum maliyeti')), el('strong', '', usd(cost.amount))))] : []),
       el('div', 'usage-provider', el('strong', '', providers[provider].name), refresh),
       ...(limits.length ? limits : [el('div', 'popover-empty', t(refresh.disabled ? 'Kullanım verisi alınıyor…' : 'Sağlayıcı kullanım sınırı bildirmedi.'))]),
       ...(report?.updatedAt && limits.length ? [el('small', 'usage-updated', t('Son güncelleme · {time}', {
@@ -1188,8 +1200,8 @@ function branchName(branch) {
 }
 
 function conversationSnapshot(agent) {
-  const { project, provider, messages, draft, resume, forkFrom, transferHistory, goal, sentGoal, goalStatus, resumeGoal, attachments, image, photos, contextUsage } = agent;
-  return { project, provider, messages, draft, resume, forkFrom, transferHistory, goal, sentGoal, goalStatus, resumeGoal, attachments, image, photos, contextUsage,
+  const { project, provider, messages, draft, resume, forkFrom, transferHistory, goal, sentGoal, goalStatus, resumeGoal, attachments, image, photos, contextUsage, sessionCost } = agent;
+  return { project, provider, messages, draft, resume, forkFrom, transferHistory, goal, sentGoal, goalStatus, resumeGoal, attachments, image, photos, contextUsage, sessionCost,
     queue: messageQueues.get(agent.id) ?? [] };
 }
 
@@ -1204,6 +1216,7 @@ function useConversation(agent, branchId, saved) {
     branchId, messages: saved.messages, draft: saved.draft, state: 'idle',
     resume: sameContext ? saved.resume : '', forkFrom: sameContext ? saved.forkFrom : null,
     contextUsage: sameContext ? saved.contextUsage : null,
+    sessionCost: sameContext ? saved.sessionCost : null,
     transferHistory: sameContext ? saved.transferHistory : sameProject,
     goal: sameProject ? saved.goal : '', sentGoal: sameContext ? saved.sentGoal : '', goalStatus: sameContext ? saved.goalStatus : '',
     resumeGoal: sameContext && saved.resumeGoal, attachments: sameProject ? saved.attachments ?? [] : [], image: sameProject ? saved.image ?? '' : '',
@@ -1486,7 +1499,10 @@ async function submit(agent, handoff) {
   };
   const handle = (event) => {
     if (event.type === 'stage') setRunStage(run, event.stage);
-    if (event.type === 'resume' && event.id && !delegatedBy) { agent.resume = event.id; agent.forkFrom = null; agent.transferHistory = false; saveRunWorkspace(workspace); }
+    if (event.type === 'resume' && event.id && !delegatedBy) {
+      if (agent.resume !== event.id) agent.sessionCost = null;
+      agent.resume = event.id; agent.forkFrom = null; agent.transferHistory = false; saveRunWorkspace(workspace);
+    }
     if (event.type === 'checkpoint' && !delegatedBy) run.checkpoint = { threadId: event.threadId, lastTurnId: event.lastTurnId };
     if (event.type === 'limits') {
       usageReports.set(agent.provider, { windows: event.windows, updatedAt: event.updatedAt });
@@ -1495,6 +1511,11 @@ async function submit(agent, handoff) {
     if (event.type === 'context') {
       run.contextUsage = { used: event.used, capacity: event.capacity, model: agent.model, provider: agent.provider };
       if (!delegatedBy) agent.contextUsage = run.contextUsage;
+      updateUsageControl(agent);
+    }
+    if (event.type === 'cost' && event.currency === 'USD' && Number.isFinite(event.amount) && event.amount >= 0) {
+      run.sessionCost = { amount: event.amount };
+      if (!delegatedBy) { agent.sessionCost = run.sessionCost; saveRunWorkspace(workspace); }
       updateUsageControl(agent);
     }
     if (event.type === 'delegate') void handleWorkerRequest(agent, run, event);
@@ -1967,11 +1988,12 @@ function modelPopover(anchor, agent) {
     const filter = search.value.toLocaleLowerCase(getLocale()).trim();
     const groups = [];
     for (const [provider, info] of Object.entries(providers)) {
-      const catalog = catalogs[provider];
+      const catalog = providerCatalog(provider, agent.project);
       const models = (catalog?.models ?? []).filter((model) => `${info.name} ${t(model.name)} ${model.id}`.toLocaleLowerCase(getLocale()).includes(filter));
       if (filter && !models.length) continue;
       groups.push(el('div', 'popover-heading', `${info.name}${catalog?.source === 'example' ? t(' · Örnek modeller') : ''}`));
-      if (!models.length) groups.push(el('div', 'popover-empty', t('Modeller kontrol ediliyor…')));
+      if (!models.length) groups.push(el('div', 'popover-empty', t(statusLabels[catalog?.status] || 'Modeller kontrol ediliyor…')));
+      if (provider === 'opencode' && !models.length) groups.push(menuButton('settings', t('OpenCode ayarları'), openCodeDialog));
       for (const model of models) {
         const active = provider === agent.provider && model.id === agent.model;
         const pick = button('menu-item model-item', '', providerIcon(provider), el('span', 'model-description', el('strong', '', t(model.name)), el('small', '', model.id || info.name)), active ? el('span', 'check', icon('check')) : null);
@@ -1980,6 +2002,7 @@ function modelPopover(anchor, agent) {
             agent.transferHistory = agent.messages.length > 0;
             agent.resume = '';
             agent.forkFrom = null;
+            agent.sessionCost = null;
             agent.sentGoal = '';
             agent.goalStatus = '';
           }
@@ -2003,6 +2026,7 @@ function modelPopover(anchor, agent) {
     if (event.key === 'ArrowDown') { event.preventDefault(); list.querySelector('button')?.focus(); }
   });
   draw();
+  void refreshOpenCodeCatalog(agent.project);
 }
 
 function openDialog(title, build) {
@@ -2083,6 +2107,7 @@ function agentDialog(agent) {
       renderGlobal();
       saveView(true);
       selectAgent(target, true);
+      if (target.provider === 'opencode') void refreshOpenCodeCatalog(target.project);
     };
   });
 }
@@ -2158,7 +2183,7 @@ function projectDialog(onAdd = switchEditorProject) {
     const form = el('form', 'dialog-body');
     form.style.padding = '0';
     const root = el('input');
-    root.placeholder = t('C:\\Projeler\\uygulama');
+    root.placeholder = t(platform === 'linux' ? '/home/kullanıcı/projeler/uygulama' : 'C:\\Projeler\\uygulama');
     root.spellcheck = false;
     const error = el('span', 'dialog-error');
     const browse = button('secondary-button', '', icon('folder'), t('Gözat'));
@@ -2198,8 +2223,99 @@ function connectionsDialog() {
     done.onclick = close;
     const integrations = button('secondary-button', '', icon('settings'), t('Entegrasyonlar'));
     integrations.onclick = integrationsDialog;
-    body.append(el('p', '', t('Konsey, bilgisayarındaki komut satırı araçlarını ve mevcut oturumlarını kullanır. Aşağıdaki komutlarla terminalden bağlanabilirsin.')), rows, el('div', 'dialog-actions', integrations, refresh, done));
+    const openCode = button('secondary-button', '', icon('opencode'), t('OpenCode ayarları'));
+    openCode.onclick = openCodeDialog;
+    body.append(el('p', '', t('Konsey, bilgisayarındaki komut satırı araçlarını ve mevcut oturumlarını kullanır. Aşağıdaki komutlarla terminalden bağlanabilirsin.')), rows,
+      el('div', 'dialog-actions', openCode, integrations, refresh, done));
     renderConnections();
+  });
+}
+
+function openCodeDialog() {
+  openDialog(t('OpenCode ayarları'), (body) => {
+    const notice = el('p', 'integration-status', t('OpenCode, cihazdaki ayarları ve oturumları kullanır. Aşağıdaki alanlarla Konsey’e özel ayar ekleyebilirsin.'));
+    const form = el('form', 'integration-form');
+    const fields = el('fieldset', 'integration-fields');
+    const executable = el('input');
+    executable.placeholder = t('Boşsa OpenCode otomatik bulunur');
+    const config = el('textarea');
+    config.spellcheck = false;
+    config.rows = 5;
+    const load = el('input');
+    load.type = 'file';
+    load.accept = '.json,application/json';
+    load.hidden = true;
+    const choose = button('secondary-button', '', icon('file'), t('JSON dosyası seç'));
+    choose.onclick = () => load.click();
+    load.onchange = async () => {
+      const [file] = load.files;
+      if (!file) return;
+      try {
+        if (file.size > 400_000) throw new Error(t('Geçerli bir OpenCode JSON nesnesi gir.'));
+        config.value = await file.text();
+      } catch (error) { status.textContent = error.message; }
+      finally { load.value = ''; }
+    };
+    const tokenName = el('input');
+    tokenName.placeholder = 'OPENAI_API_KEY';
+    tokenName.spellcheck = false;
+    const token = el('input');
+    token.type = 'password';
+    token.autocomplete = 'off';
+    const names = el('ul', 'integration-servers');
+    const reset = button('secondary-button', '', t('Ek JSON’u kaldır'));
+    reset.onclick = () => save({ config: '' });
+    const status = el('p', 'integration-status');
+    status.setAttribute('role', 'status');
+    const submit = button('button-primary', '', t('Kaydet'));
+    submit.type = 'submit';
+    fields.append(field(t('OpenCode çalıştırılabilir dosyası'), executable), field(t('OpenCode JSON'), config), load,
+      el('div', 'dialog-actions', choose, reset), field(t('Token değişkeni'), tokenName), field(t('API tokenı'), token),
+      el('small', '', t('JSON içinde {env:VARIABLE} ile kayıtlı değişkeni kullanabilirsin.')),
+      names, el('div', 'dialog-actions', submit));
+    form.append(fields);
+    body.append(notice, form, status);
+    const show = (info) => {
+      executable.value = info.executable;
+      config.placeholder = t(info.hasConfig ? 'Ek JSON kayıtlı. Değiştirmek için yeni JSON yapıştır.' : 'OpenCode JSON’u yapıştır veya dosyadan seç');
+      reset.hidden = !info.hasConfig;
+      names.hidden = !info.tokenNames.length;
+      names.replaceChildren(...info.tokenNames.map((name) => {
+        const remove = button('icon-button small', t('{name} tokenını kaldır', { name }), icon('x'));
+        remove.onclick = () => save({ tokenName: name, token: null });
+        return el('li', '', el('code', '', name), remove);
+      }));
+      fields.disabled = !info.desktop;
+      if (!info.desktop) status.textContent = t('OpenCode ayarlarını kaydetmek için masaüstü Konsey’i kullan.');
+      else if (info.temporary) status.textContent = t('Sistem anahtarlığı bulunamadı. Ayarlar bu oturumda bellekte tutulur.');
+    };
+    async function save(payload) {
+      fields.disabled = true;
+      status.classList.remove('dialog-error');
+      status.textContent = t('OpenCode ayarları kaydediliyor…');
+      try {
+        const info = await request('opencode', { method: 'PUT', body: payload });
+        if (payload.config !== undefined) config.value = '';
+        if (payload.tokenName !== undefined) tokenName.value = token.value = '';
+        show(info);
+        if (!info.temporary) status.textContent = t('OpenCode ayarları kaydedildi.');
+        openCodeCatalogs.clear();
+        for (const project of new Set([editorProject, ...agents.filter((agent) => agent.provider === 'opencode').map((agent) => agent.project)])) void refreshOpenCodeCatalog(project, true);
+      } catch (error) {
+        status.classList.add('dialog-error');
+        status.textContent = error.message;
+        fields.disabled = false;
+      }
+    }
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      const name = tokenName.value.trim();
+      const configText = config.value.trim();
+      void save({ executable: executable.value.trim(), ...(configText ? { config: configText } : {}),
+        ...(name || token.value ? { tokenName: name, token: token.value } : {}) });
+    };
+    fields.disabled = true;
+    request('opencode').then(show).catch((error) => { status.classList.add('dialog-error'); status.textContent = error.message; });
   });
 }
 
@@ -2287,8 +2403,14 @@ function integrationsDialog() {
       form.replaceChildren(controls, status);
       form.onsubmit = (event) => { event.preventDefault(); void save(payload()); };
     }
-    provider.onchange = kind.onchange = render;
-    render();
+    provider.onchange = () => {
+      const plugins = kind.querySelector('[value="plugin"]');
+      plugins.disabled = provider.value === 'opencode';
+      if (plugins.disabled && kind.value === 'plugin') kind.value = 'mcp';
+      render();
+    };
+    kind.onchange = render;
+    provider.onchange();
   });
 }
 
@@ -2356,16 +2478,41 @@ function renderConnections() {
   const rows = $('connection-rows');
   if (!rows) return;
   rows.replaceChildren(...Object.entries(providers).map(([id, provider]) => {
-    const status = catalogs[id]?.status || 'loading';
-    const source = { aliases: t('Model takma adları'), cli: t('CLI kataloğu'), example: t('Örnek model listesi') }[catalogs[id]?.source];
+    const catalog = providerCatalog(id);
+    const status = catalog?.status || 'loading';
+    const source = { aliases: t('Model takma adları'), cli: t('CLI kataloğu'), example: t('Örnek model listesi') }[catalog?.source];
     const copy = button('secondary-button', t('Kopyala: {command}', { command: provider.login }), t('Kopyala'));
     copy.onclick = async () => { try { await navigator.clipboard.writeText(provider.login); toast(t('Komut kopyalandı.')); } catch { toast(provider.login); } };
     return el('div', 'connection-row', providerIcon(id), el('div', '', el('strong', '', provider.name), el('small', '', [t(statusLabels[status]), source].filter(Boolean).join(' · ')), el('code', '', provider.login)), copy);
   }));
 }
 
+function refreshOpenCodeCatalog(project, force = false) {
+  if (!project || (!force && openCodeCatalogs.has(project))) return;
+  if (!force && openCodeCatalogReads.has(project)) return openCodeCatalogReads.get(project);
+  const load = request(query('catalog', { provider: 'opencode', project, refresh: force ? '1' : '0' }))
+    .catch(() => ({ models: [], status: 'unknown' })).then((catalog) => {
+      if (openCodeCatalogReads.get(project) !== load) return;
+      openCodeCatalogReads.delete(project);
+      openCodeCatalogs.set(project, catalog);
+      for (const agent of agents) {
+        if (agent.provider !== 'opencode' || agent.project !== project) continue;
+        const preferred = !agent.model && !agent.resume && !busy.has(agent.id) && catalog.models.find((model) => model.isDefault);
+        if (preferred) Object.assign(agent, { model: preferred.id, modelName: preferred.name, effort: preferred.defaultEffort || '' });
+        if (!layouts.get(agent.id)?.pane.contains(popAnchor)) updateAgentControls(agent);
+      }
+      popRender?.();
+      renderConnections();
+      renderGlobal();
+      saveView();
+    });
+  openCodeCatalogReads.set(project, load);
+  return load;
+}
+
 async function refreshCatalogs(force = false) {
   await Promise.all(Object.keys(providers).map(async (id) => {
+    if (id === 'opencode') return refreshOpenCodeCatalog(editorProject, force);
     try {
       catalogs[id] = await request(query('catalog', { provider: id, refresh: force ? '1' : '0' }));
       for (const agent of agents) {
@@ -2413,6 +2560,7 @@ async function transitionWorkspace(change, keepRunning = false) {
     syncAgentProjects();
     renderAgents();
     if (!await saveView(true)) toast(t('Çalışma görünümü kaydedilemedi'));
+    void refreshOpenCodeCatalog(editorProject);
   } catch (error) {
     toast(error.message);
   } finally {
@@ -2574,7 +2722,7 @@ function bindFileMenu(row, project, file) {
     };
     openPopover(row, () => [
       menuButton('corner', t('Varsayılan uygulamayla aç'), () => open('open')),
-      menuButton('folder', t('Dosya Gezgini’nde aç'), () => open('reveal')),
+      menuButton('folder', t(platform === 'linux' ? 'Dosya yöneticisinde göster' : 'Dosya Gezgini’nde aç'), () => open('reveal')),
     ], 'file-menu', true, point);
   };
 }
@@ -2877,6 +3025,7 @@ async function init() {
     const state = await request('state');
     projects = state.projects;
     availableTools = state.tools || [];
+    platform = state.platform;
     fileActions = !!state.fileActions;
     const view = state.view || {};
     setLocale(view.locale);

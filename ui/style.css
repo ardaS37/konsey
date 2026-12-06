@@ -77,6 +77,7 @@ svg.icon { width: 16px; height: 16px; flex: none; vertical-align: middle; }
 .provider-icon { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; flex: none; background: #26352f; color: #a2d6bd; }
 .provider-icon.claude { background: #3a2c2a; color: #f1ad9b; }
 .provider-icon.antigravity { background: #2d2941; color: #c7b2ff; }
+.provider-icon.opencode { background: #24353b; color: #a1dbda; }
 .provider-icon .icon { width: 16px; height: 16px; }
 .agent-row .agent-label, .model-item .model-description { min-width: 0; flex: 1; display: grid; gap: 3px; }
 .agent-label strong, .agent-label small, .model-description strong, .model-description small { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }

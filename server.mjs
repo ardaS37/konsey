@@ -11,14 +11,17 @@ import { collect } from './lib/process.mjs';
 import { changes, fileDiff } from './lib/diff.mjs';
 import { createAgentTools } from './lib/agent-tools.mjs';
 import { importSkill, parseMcp } from './lib/integrations.mjs';
+import { openCodeSettings } from './lib/opencode-settings.mjs';
 import { getCatalog, getClaudeContext, getProviderUsage, installProviderPlugin, providers, runAgent } from './lib/providers.mjs';
 import { createFile, failure, listFiles, openState, projectPath, readText, saveText, searchFiles, writeAtomic } from './lib/workspaces.mjs';
 import { normalizeLocale, translate } from './ui/i18n.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const localDataRoot = process.env.LOCALAPPDATA || os.homedir();
-const dataPath = path.join(localDataRoot, 'Konsey');
-const legacyDataPaths = ['Tezgah', 'Eksen'].map((name) => path.join(localDataRoot, name));
+const linux = process.platform === 'linux';
+const localDataRoot = linux ? os.homedir() : process.env.LOCALAPPDATA || os.homedir();
+const xdgDataRoot = process.env.XDG_DATA_HOME;
+const dataPath = linux ? path.join(xdgDataRoot && path.isAbsolute(xdgDataRoot) ? xdgDataRoot : path.join(localDataRoot, '.local', 'share'), 'konsey') : path.join(localDataRoot, 'Konsey');
+const legacyDataPaths = (linux ? ['Konsey', 'Tezgah', 'Eksen'] : ['Tezgah', 'Eksen']).map((name) => path.join(localDataRoot, name));
 export const defaultDataDir = process.env.KONSEY_DATA_DIR || process.env.TEZGAH_DATA_DIR || process.env.EKSEN_DATA_DIR ||
   [dataPath, ...legacyDataPaths].find((candidate) => existsSync(candidate)) || dataPath;
 const staticFiles = {
@@ -97,9 +100,10 @@ function validImages(image, photos) {
 export async function startServer({
   dataDir = defaultDataDir, exampleDir = path.join(here, 'example'), port = 0,
   runner = runAgent, catalog = getCatalog, usage = getProviderUsage, claudeContext = getClaudeContext, folderPicker = pickFolder,
-  installPlugin = installProviderPlugin, openProjectItem, desktopTools = {}, preview,
+  installPlugin = installProviderPlugin, openProjectItem, desktopTools = {}, preview, secretStorage, temporarySecrets,
 } = {}) {
   const state = await openState(dataDir, exampleDir);
+  const openCode = openCodeSettings(dataDir, secretStorage, temporarySecrets);
   const token = randomBytes(32).toString('hex');
   const active = new Map();
   const catalogCache = new Map();
@@ -151,7 +155,7 @@ export async function startServer({
       }
       if (request.headers['x-tezgah-token'] !== token) throw failure('Konsey’i başlangıç bağlantısından aç.', 403);
       const query = url.searchParams;
-      if (route === '/api/state' && method === 'GET') return json(response, { ...state.snapshot(), tools: Object.keys(desktopTools), preview: !!preview, fileActions: !!openProjectItem });
+      if (route === '/api/state' && method === 'GET') return json(response, { ...state.snapshot(), tools: Object.keys(desktopTools), preview: !!preview, fileActions: !!openProjectItem, platform: process.platform });
       if (route === '/api/workspace' && method === 'GET') return json(response, { workspace: state.workspace(query.get('project')) });
       if (route === '/api/workspace' && method === 'PUT') {
         await state.updateWorkspace(query.get('project'), await parseBody(request, 6_000_000));
@@ -191,6 +195,13 @@ export async function startServer({
         return json(response, await listFiles(state.project(query.get('project')), query.get('directory') || ''));
       }
       if (route === '/api/files/search' && method === 'GET') return json(response, await searchFiles(state.project(query.get('project')), query.get('q'), locale));
+      if (route === '/api/opencode' && ['GET', 'PUT'].includes(method)) {
+        if (method === 'GET') return json(response, await openCode.get());
+        if (request.headers.origin !== origin) throw failure('Bu yerel adres kullanılamıyor.', 403);
+        const settings = await openCode.save(await parseBody(request, 420_000));
+        for (const key of catalogCache.keys()) if (key.startsWith('opencode:')) catalogCache.delete(key);
+        return json(response, settings);
+      }
       if (route === '/api/file/attachment' && method === 'POST') {
         if (request.headers.origin !== origin) throw failure('Bu yerel adres kullanılamıyor.', 403);
         if (request.headers['content-type'] !== 'application/octet-stream') throw failure('Geçersiz dosya işlemi.', 415);
@@ -216,6 +227,7 @@ export async function startServer({
           return json(response, { skill: folder ? await importSkill(project, provider, folder) : null });
         }
         if (body.kind === 'plugin') {
+          if (provider === 'opencode') throw failure('OpenCode eklentilerini OpenCode JSON ayarlarına ekle.');
           const { reference } = body;
           if (typeof reference !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}(?:@[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99})?$/.test(reference) ||
               (provider !== 'antigravity' && !reference.includes('@'))) throw failure('Geçerli bir eklenti adı gir.');
@@ -254,10 +266,13 @@ export async function startServer({
       if (route === '/api/catalog' && method === 'GET') {
         const provider = query.get('provider');
         if (!Object.hasOwn(providers, provider)) throw failure('Geçersiz sağlayıcı.');
-        if (!catalogCache.has(provider) || query.get('refresh') === '1') {
-          catalogCache.set(provider, catalog(provider, state.project('demo').root));
+        const project = state.project(provider === 'opencode' ? query.get('project') || 'demo' : 'demo');
+        const cacheKey = provider === 'opencode' ? `opencode:${project.id}` : provider;
+        if (!catalogCache.has(cacheKey) || query.get('refresh') === '1') {
+          const load = async () => catalog(provider, project.root, provider === 'opencode' ? await openCode.launch() : undefined);
+          catalogCache.set(cacheKey, load().catch((error) => { catalogCache.delete(cacheKey); throw error; }));
         }
-        return json(response, await catalogCache.get(provider));
+        return json(response, await catalogCache.get(cacheKey));
       }
       if (route === '/api/usage' && method === 'GET') {
         const provider = query.get('provider');
@@ -302,7 +317,7 @@ export async function startServer({
       if (route === '/api/turn' && method === 'POST') {
         const { id, turn, provider, project, prompt, model, effort, mode, resume, options, image, photos, goal, resumeGoal, fork, fallbackHistory } = await parseBody(request);
         if (!/^[\w-]{1,100}$/.test(id) || !Object.hasOwn(providers, provider) || typeof prompt !== 'string' || !prompt.trim() || prompt.length > 110_000 ||
-            typeof model !== 'string' || model.length > 300 || typeof effort !== 'string' || !/^(|none|minimal|low|medium|high|xhigh|max)$/.test(effort) ||
+            typeof model !== 'string' || model.length > 300 || typeof effort !== 'string' || !(provider === 'opencode' ? /^[a-z0-9_-]{0,50}$/i : /^(|none|minimal|low|medium|high|xhigh|max)$/).test(effort) ||
             !['plan', 'code'].includes(mode) || (resume && (typeof resume !== 'string' || !/^[\w.-]{1,200}$/.test(resume)))) throw failure('Geçersiz ajan ayarı veya mesaj.');
         if (!validImages(image, photos) ||
             (goal !== undefined && (typeof goal !== 'string' || goal.length > 4000))) throw failure('Geçersiz çizim veya görev hedefi.');
@@ -327,9 +342,10 @@ export async function startServer({
           workers: team,
           externalMcp: state.mcp(project, provider),
         };
+        const cwd = state.project(project).root;
+        const launch = provider === 'opencode' ? await openCode.launch() : undefined;
         if (active.has(id)) throw failure('Bu ajan zaten çalışıyor.', 409);
         if (active.size >= 12) throw failure('Aynı anda en fazla 12 ajan çalışabilir.', 409);
-        const cwd = state.project(project).root;
         const controller = new AbortController();
         const approvals = new Map();
         let settle;
@@ -365,7 +381,7 @@ export async function startServer({
         const endpoint = createAgentTools({ options: settings, desktopTools, ask, delegate, signal: controller.signal, id, locale, permissionPrompt: provider === 'claude' && mode === 'code' && permissions !== 'full' });
         if (endpoint) mcp.set(mcpRoute, endpoint);
         try {
-          const status = await runner({ cwd, provider, prompt, model, effort, mode, resume, fork, fallbackHistory, emit, ask, setSteer, signal: controller.signal, settings, image, photos, goal, resumeGoal: resumeGoal === true, locale, mcpUrl: endpoint ? `${origin}${mcpRoute}` : '' });
+          const status = await runner({ cwd, provider, prompt, model, effort, mode, resume, fork, fallbackHistory, emit, ask, setSteer, signal: controller.signal, settings, image, photos, goal, resumeGoal: resumeGoal === true, locale, mcpUrl: endpoint ? `${origin}${mcpRoute}` : '', launch });
           emit('done', { status });
         } catch (error) {
           emit('error', { message: translate(locale, error.message) });

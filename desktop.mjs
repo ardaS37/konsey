@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { app, BrowserWindow, dialog, Menu, shell } from 'electron';
+import { app, BrowserWindow, dialog, Menu, safeStorage, shell } from 'electron';
 import { startServer } from './server.mjs';
 import { createDesktopTools } from './lib/electron-tools.mjs';
 import { createPreview } from './lib/preview.mjs';
@@ -69,6 +69,8 @@ async function open() {
   Menu.setApplicationMenu(null);
   local = await startServer({
     folderPicker: pickFolder,
+    secretStorage: process.platform !== 'linux' || ['gnome_libsecret', 'kwallet', 'kwallet5', 'kwallet6'].includes(safeStorage.getSelectedStorageBackend()) ? safeStorage : undefined,
+    temporarySecrets: process.platform === 'linux',
     async openProjectItem(file, action) {
       if (action === 'reveal') shell.showItemInFolder(file);
       else return shell.openPath(file);
@@ -80,7 +82,7 @@ async function open() {
 
   const window = new BrowserWindow({
     title: 'Konsey',
-    icon: path.join(app.getAppPath(), 'assets', 'konsey.ico'),
+    icon: path.join(app.getAppPath(), process.platform === 'win32' ? 'assets/konsey.ico' : 'ui/logo.png'),
     width: 1500,
     height: 940,
     minWidth: 740,
