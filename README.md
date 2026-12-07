@@ -1,6 +1,6 @@
 # Konsey
 
-Konsey is a desktop workspace for Codex, Claude Code, Google Antigravity, and OpenCode on Windows and Linux. Run agents side by side, edit their projects, review Git changes, and preview a running web app in the same window.
+Konsey is a desktop workspace for Codex, Claude Code, Google Antigravity, OpenCode, and GitHub Copilot on Windows and Linux. Run agents side by side, edit their projects, review Git changes, and preview a running web app in the same window.
 
 ![Terminal layout with the True Dark theme, an agent, and the code editor](docs/screenshots/terminal-true-dark.png)
 
@@ -44,8 +44,11 @@ Konsey uses the provider CLI installed on your machine and its existing login se
 | [Claude Code](https://code.claude.com/docs/en/cli-reference) | `claude auth login` |
 | [Google Antigravity](https://antigravity.google/docs/ide/extensions/acp/) | `agy` |
 | [OpenCode](https://opencode.ai/docs/cli/acp/) | `opencode auth login` |
+| [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli) | `copilot login` |
 
 Check **Connections** to see which CLIs Konsey can reach. Available models, reasoning levels, and automatic approval options depend on the provider and your account.
+
+GitHub Copilot uses the local CLI’s [ACP connection](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server). After signing in, use **Connections → Refresh** and choose **GitHub Copilot** as the agent provider or select one of its models. Copilot supports session continuation, Plan Mode, and interactive tool approvals in Konsey.
 
 OpenCode uses the installed CLI, existing sign-ins, and each project's OpenCode configuration. Open **Connections → OpenCode settings** to specify the executable path, paste or import a JSON override, and add API tokens as environment variables. Use `{env:OPENAI_API_KEY}` in JSON to reference a saved token. The desktop app encrypts saved settings using Windows' credential protection or the Linux system keyring. On Linux without a supported keyring, manual settings stay in memory for the current app session.
 

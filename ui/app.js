@@ -29,6 +29,7 @@ const paths = {
   claude: '<path d="M12 2v20M2 12h20M5 5l14 14M5 19 19 5m-11-2 8 18M3 16l18-8"/>',
   antigravity: '<path d="M12 2c1 6 4 9 10 10-6 1-9 4-10 10-1-6-4-9-10-10 6-1 9-4 10-10Z" fill="currentColor" stroke="none"/>',
   opencode: '<path d="M8 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h2m8-16h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-2"/><path d="M9 14l3-4 3 4"/>',
+  copilot: '<rect x="4" y="7" width="16" height="12" rx="4"/><path d="M12 7V4M9 12v2m6-2v2m-2 3h-2M4 12H2m18 0h2"/>',
   checklist: '<rect x="4" y="4" width="16" height="17" rx="2"/><path d="m7 9 1 1 2-2m3 1h4m-10 6 1 1 2-2m3 1h4"/>',
   bolt: '<path d="m13 2-8 12h6l-1 8 9-12h-6l1-8Z"/>',
   speed: '<path d="M5 19a9 9 0 1 1 14 0H5ZM12 13l4-4"/><circle cx="12" cy="13" r="1"/>',
@@ -76,6 +77,7 @@ const providers = {
   claude: { name: 'Claude Code', login: 'claude auth login' },
   antigravity: { name: 'Antigravity', login: 'agy' },
   opencode: { name: 'OpenCode', login: 'opencode auth login' },
+  copilot: { name: 'GitHub Copilot', login: 'copilot login' },
 };
 const effortLabels = { '': 'Otomatik', none: 'Yok', minimal: 'Asgari', low: 'Düşük', medium: 'Orta', high: 'Yüksek', xhigh: 'Çok yüksek', max: 'En yüksek' };
 const statusLabels = { ready: 'CLI bağlı', login: 'Oturum açılmalı', missing: 'CLI bulunamadı', unknown: 'Durum doğrulanamadı', loading: 'Kontrol ediliyor' };
@@ -100,6 +102,7 @@ let platform = '';
 const catalogs = {};
 const openCodeCatalogs = new Map();
 const openCodeCatalogReads = new Map();
+const copilotEffortReads = new Map();
 const usageReports = new Map();
 const usageReads = new Map();
 const contextReads = new WeakMap();
@@ -730,11 +733,7 @@ function updateAgentControls(agent) {
   const chosenEffort = activeEffort(agent);
   const chosenMode = activeMode(agent);
   const effort = composerTool('effort-toggle', 'bolt', `${t(effortLabels[chosenEffort] || chosenEffort)}${agent.provider === 'claude' && prefs.ultracode ? ' · Ultra' : ''}`, t('Düşünme seviyesi'));
-  effort.onclick = () => openPopover(effort, () => {
-    const levels = catalogModel(agent)?.efforts ?? (['antigravity', 'opencode'].includes(agent.provider) ? [] : ['low', 'medium', 'high', 'xhigh']);
-    return [el('div', 'popover-heading', t('Düşünme seviyesi')), ...['', ...levels].map((level) => menuButton('bolt', t(effortLabels[level] || level), () => saveModelOption(agent, 'effort', level), { checked: chosenEffort === level })),
-      ...(agent.provider === 'claude' ? [el('div', 'popover-heading', 'Claude Code'), menuButton('sparkle', 'Ultracode', () => saveModelOption(agent, 'ultracode', !prefs.ultracode), { checked: prefs.ultracode, disabled: !levels.includes('xhigh') })] : [])];
-  });
+  effort.onclick = () => effortPopover(effort, agent, chosenEffort);
   const mode = composerTool(chosenMode === 'plan' ? 'plan' : '', chosenMode === 'plan' ? 'checklist' : 'terminal', chosenMode === 'plan' ? t('Plan modu') : t('Kod modu'), t('Çalışma modu'));
   mode.onclick = () => openPopover(mode, () => [
     el('div', 'popover-heading', t('Çalışma modu')),
@@ -1689,7 +1688,7 @@ function approvalPopover(anchor, agent) {
         confirm.onclick = () => { saveModelOption(agent, 'permissions', 'full'); close(); };
         body.append(el('p', '', t('{model} kod modunda sağlayıcının tam erişim ayarıyla çalışacak. Konsey’in tarayıcı ve bilgisayar işlemleri kendi onaylarını göstermeye devam eder.', { model: modelLabel(agent) })), el('div', 'dialog-actions', cancel, confirm));
       });
-    }, { checked: prefs.permissions === id, disabled: id === 'auto' && catalogModel(agent)?.supportsAutoMode === false })),
+    }, { checked: prefs.permissions === id, disabled: id === 'auto' && (agent.provider === 'copilot' || catalogModel(agent)?.supportsAutoMode === false) })),
     ...(activeMode(agent) === 'plan' ? [el('div', 'popover-empty', t('Plan modunda sağlayıcı salt okunur çalışır.'))] : []),
   ]);
 }
@@ -1978,6 +1977,33 @@ function closePopover(returnFocus = false) {
   if (returnFocus && anchor !== document.activeElement) anchor?.focus({ preventScroll: true });
 }
 
+function effortPopover(anchor, agent, chosenEffort) {
+  const model = catalogModel(agent);
+  const levels = model?.efforts ?? (['antigravity', 'opencode', 'copilot'].includes(agent.provider) ? [] : ['low', 'medium', 'high', 'xhigh']);
+  const pick = (level) => menuButton('bolt', t(effortLabels[level] || level), () => saveModelOption(agent, 'effort', level), { checked: chosenEffort === level });
+  const pending = agent.provider === 'copilot' && model && !model.efforts ? el('div', 'popover-empty', t('Düşünme seviyeleri kontrol ediliyor…')) : null;
+  const list = el('div', '', ...levels.map(pick), pending);
+  openPopover(anchor, () => [el('div', 'popover-heading', t('Düşünme seviyesi')), pick(''), list,
+    ...(agent.provider === 'claude' ? [el('div', 'popover-heading', 'Claude Code'), menuButton('sparkle', 'Ultracode', () => saveModelOption(agent, 'ultracode', !profile(agent).ultracode), { checked: profile(agent).ultracode, disabled: !levels.includes('xhigh') })] : [])]);
+  if (!pending || popAnchor !== anchor) return;
+  const id = model.id;
+  if (!copilotEffortReads.has(id)) {
+    const load = request(query('catalog', { provider: 'copilot', model: id }))
+      .then((catalog) => catalog.models.find((entry) => entry.id === id)?.efforts)
+      .catch(() => undefined)
+      .then((result) => {
+        if (!result && copilotEffortReads.get(id) === load) copilotEffortReads.delete(id);
+        return result;
+      });
+    copilotEffortReads.set(id, load);
+  }
+  void copilotEffortReads.get(id).then((result) => {
+    if (popAnchor !== anchor || agent.provider !== 'copilot' || agent.model !== id) return;
+    list.replaceChildren(...(result ? result.map(pick) : [el('div', 'popover-empty', t('Düşünme seviyeleri doğrulanamadı.'))]));
+    positionPopover();
+  });
+}
+
 function modelPopover(anchor, agent) {
   const search = el('input', 'menu-search');
   search.type = 'search';
@@ -1990,10 +2016,11 @@ function modelPopover(anchor, agent) {
     for (const [provider, info] of Object.entries(providers)) {
       const catalog = providerCatalog(provider, agent.project);
       const models = (catalog?.models ?? []).filter((model) => `${info.name} ${t(model.name)} ${model.id}`.toLocaleLowerCase(getLocale()).includes(filter));
-      if (filter && !models.length) continue;
+      if (filter && !models.length && !(provider === 'copilot' && info.name.toLocaleLowerCase(getLocale()).includes(filter))) continue;
       groups.push(el('div', 'popover-heading', `${info.name}${catalog?.source === 'example' ? t(' · Örnek modeller') : ''}`));
       if (!models.length) groups.push(el('div', 'popover-empty', t(statusLabels[catalog?.status] || 'Modeller kontrol ediliyor…')));
       if (provider === 'opencode' && !models.length) groups.push(menuButton('settings', t('OpenCode ayarları'), openCodeDialog));
+      if (provider === 'copilot' && !models.length) groups.push(menuButton('settings', t('Bağlantılar'), connectionsDialog));
       for (const model of models) {
         const active = provider === agent.provider && model.id === agent.model;
         const pick = button('menu-item model-item', '', providerIcon(provider), el('span', 'model-description', el('strong', '', t(model.name)), el('small', '', model.id || info.name)), active ? el('span', 'check', icon('check')) : null);
@@ -2511,6 +2538,7 @@ function refreshOpenCodeCatalog(project, force = false) {
 }
 
 async function refreshCatalogs(force = false) {
+  if (force) copilotEffortReads.clear();
   await Promise.all(Object.keys(providers).map(async (id) => {
     if (id === 'opencode') return refreshOpenCodeCatalog(editorProject, force);
     try {

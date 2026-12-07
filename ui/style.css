@@ -78,6 +78,7 @@ svg.icon { width: 16px; height: 16px; flex: none; vertical-align: middle; }
 .provider-icon.claude { background: #3a2c2a; color: #f1ad9b; }
 .provider-icon.antigravity { background: #2d2941; color: #c7b2ff; }
 .provider-icon.opencode { background: #24353b; color: #a1dbda; }
+.provider-icon.copilot { background: #2a324a; color: #a8c3ff; }
 .provider-icon .icon { width: 16px; height: 16px; }
 .agent-row .agent-label, .model-item .model-description { min-width: 0; flex: 1; display: grid; gap: 3px; }
 .agent-label strong, .agent-label small, .model-description strong, .model-description small { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
@@ -224,6 +225,7 @@ svg.icon { width: 16px; height: 16px; flex: none; vertical-align: middle; }
 .composer-tool.model .icon:first-child { color: #95c9ac; }
 .composer-tool.model.claude .icon:first-child { color: #f1ad9b; }
 .composer-tool.model.antigravity .icon:first-child { color: #c7b2ff; }
+.composer-tool.model.copilot .icon:first-child { color: #a8c3ff; }
 .send-button { display: grid; place-items: center; width: 29px; height: 29px; border-radius: 7px; background: var(--accent); color: #2b1b16; font-weight: 730; flex: none; }
 .send-button:hover { background: #ffc09a; }
 .send-button:disabled { color: #2a1c19; background: #d48d65; }

@@ -267,6 +267,11 @@ export async function startServer({
         const provider = query.get('provider');
         if (!Object.hasOwn(providers, provider)) throw failure('Geçersiz sağlayıcı.');
         const project = state.project(provider === 'opencode' ? query.get('project') || 'demo' : 'demo');
+        const model = provider === 'copilot' ? query.get('model') : null;
+        if (model) {
+          if (model.length > 300) throw failure('Geçersiz ajan ayarı veya mesaj.');
+          return json(response, await catalog(provider, project.root, { model }));
+        }
         const cacheKey = provider === 'opencode' ? `opencode:${project.id}` : provider;
         if (!catalogCache.has(cacheKey) || query.get('refresh') === '1') {
           const load = async () => catalog(provider, project.root, provider === 'opencode' ? await openCode.launch() : undefined);
