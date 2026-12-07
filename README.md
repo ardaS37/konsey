@@ -1,6 +1,6 @@
 # Konsey
 
-Konsey is a desktop workspace for Codex, Claude Code, Google Antigravity, OpenCode, and GitHub Copilot on Windows and Linux. Run agents side by side, edit their projects, review Git changes, and preview a running web app in the same window.
+Konsey is a desktop workspace for coding agents and API models on Windows and Linux. Run agents side by side, edit their projects, review Git changes, and preview a running web app in the same window.
 
 ![Terminal layout with the True Dark theme, an agent, and the code editor](docs/screenshots/terminal-true-dark.png)
 
@@ -12,7 +12,8 @@ Konsey is a desktop workspace for Codex, Claude Code, Google Antigravity, OpenCo
 - Open **Orchestrator**, choose a lead agent and its workers, then send the lead a task. **Worker tasks** shows delegated work and subagents reported by the provider. Approve or decline requests from the panel when available.
 - Use one model picker across providers. Konsey remembers reasoning effort, work mode, and tool settings per model. Claude Code exposes Ultracode for supported models. OpenCode uses its own permission configuration.
 - Type `/` in the composer for shortcuts such as `/model`, `/effort`, `/plan`, `/permissions`, and `/orchestrator`. On supported Codex and Claude Code models, use the speed button or `/fast` to toggle Fast Mode. Use `/fast on` and `/fast off` to set it explicitly. Fast Mode can affect provider usage and billing.
-- While an agent runs, **Enter** queues a message. Use **Steer** or **Ctrl+Enter** in the composer to send to the active turn, or to put the draft first in the queue if steering is unavailable. Use a queued message’s **Steer** button to send it from the queue. You can also edit, reorder, or remove queued messages. Approval cards include **Always allow** when the provider offers a persistent rule.
+- While an agent runs, **Enter** queues a message. Use **Steer** or **Ctrl+Enter** in the composer to send to the active turn, or to put the draft first in the queue if steering is unavailable. Use a queued message’s **Steer** button to send it from the queue. Claude reads a steering message after the current tool calls finish, or at the start of its next turn if the current turn finishes first. You can also edit, reorder, or remove queued messages.
+- Answer Codex and Claude Code questions in the chat or in **Worker tasks**. Question cards support free text and multiple selections when the provider offers them. Approval cards include **Always allow** when the provider offers a persistent rule.
 - Open a message’s **…** menu to branch from that point, edit and resend a user message, or regenerate an answer. Use the branch picker in the agent header to switch between versions. Branches share the project files and team. Konsey uses a native Codex fork when the exact turn is available and otherwise starts with recent saved text from that branch.
 - Open **Usage** under the composer or type `/usage` to see context and provider-reported account limits. OpenCode also reports the session cost in USD when available.
 - Browse and search project files, edit code, and compare saved changes in **Diff**. Right-click a file to open it with its default application or reveal it in Explorer. Open a running HTTP or HTTPS address, such as `http://localhost:3000`, in **Web**.
@@ -36,6 +37,8 @@ npm ci
 npm start
 ```
 
+On Windows, double-click `Konsey.vbs` after running `npm ci` to open the desktop window without a terminal.
+
 Konsey uses the provider CLI installed on your machine and its existing login session. Sign in to the providers you use.
 
 | Provider | Sign-in command |
@@ -45,6 +48,9 @@ Konsey uses the provider CLI installed on your machine and its existing login se
 | [Google Antigravity](https://antigravity.google/docs/ide/extensions/acp/) | `agy` |
 | [OpenCode](https://opencode.ai/docs/cli/acp/) | `opencode auth login` |
 | [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli) | `copilot login` |
+| [Grok Build](https://docs.grok.com/build/cli/headless-scripting) | `grok login` |
+| [Kimi Code](https://moonshotai.github.io/kimi-code/en/reference/kimi-command.html) | `kimi login` |
+| [Muse Code](https://dev.meta.ai/docs/muse-code/auth) | `muse login` |
 
 Check **Connections** to see which CLIs Konsey can reach. Available models, reasoning levels, and automatic approval options depend on the provider and your account.
 
@@ -52,7 +58,13 @@ GitHub Copilot uses the local CLI’s [ACP connection](https://docs.github.com/e
 
 OpenCode uses the installed CLI, existing sign-ins, and each project's OpenCode configuration. Open **Connections → OpenCode settings** to specify the executable path, paste or import a JSON override, and add API tokens as environment variables. Use `{env:OPENAI_API_KEY}` in JSON to reference a saved token. The desktop app encrypts saved settings using Windows' credential protection or the Linux system keyring. On Linux without a supported keyring, manual settings stay in memory for the current app session.
 
-For **Attach Google Chrome**, open `chrome://inspect/#remote-debugging` in Chrome, allow remote debugging, and select a tab in Konsey. Konsey has a separate browser window for agent tools on both platforms. The computer-use tool for controlling the system desktop is available on Windows.
+Open **Settings → API connections** to manage keys for Google AI Studio, DeepSeek, Perplexity, Refuseless, Higgsfield, and ElevenLabs. Konsey encrypts stored keys using the operating system’s credential protection. On Linux without a system keyring, keys stay in memory for the current session. [Google AI Studio API keys](https://aistudio.google.com/apikey) · [Higgsfield API keys](https://open.higgsfield.ai/api-keys) · [ElevenLabs API keys](https://elevenlabs.io/docs/overview/administration/workspaces/api-keys)
+
+Google AI Studio, DeepSeek, Perplexity, and Refuseless provide model selection and streaming chats over their APIs. Use the editor and attachments to work with project files alongside those chats. The **Microsoft Copilot** entry under **Connections** opens Microsoft’s website using your browser session. [Gemini API](https://ai.google.dev/gemini-api/docs/openai) · [DeepSeek API](https://api-docs.deepseek.com/) · [Perplexity Orchestrator API](https://docs.perplexity.ai/api-reference/gateway-chat-completions-post) · [Refuseless API](https://refuseless.com/) · [Microsoft Copilot](https://copilot.microsoft.com/)
+
+In **Connections → NotebookLM**, save a notebook link and open it with your Google browser session. In **Connections → Obsidian**, select your local vault folder. In the composer, use **+ → Obsidian note** to search that vault and attach a Markdown note to your draft. You can also open the note in Obsidian from the same picker. [NotebookLM](https://notebooklm.google.com/) · [Obsidian URI](https://help.obsidian.md/Extending+Obsidian/Obsidian+URI)
+
+Open **Settings → Computer and browser controls** to choose an agent, configure its model’s browser and computer tools, and attach or detach a Chrome tab. Konsey asks for approval for each action performed through these tools. For **Attach Google Chrome**, allow remote debugging from `chrome://inspect/#remote-debugging` in Chrome, then select a tab in Konsey. Konsey also provides a separate browser window on Windows and Linux. Computer use is available on Windows.
 
 ## Development
 

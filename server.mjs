@@ -10,7 +10,11 @@ import { fileURLToPath } from 'node:url';
 import { collect } from './lib/process.mjs';
 import { changes, fileDiff } from './lib/diff.mjs';
 import { createAgentTools } from './lib/agent-tools.mjs';
+import { apiProviders } from './lib/api-providers.mjs';
 import { importSkill, parseMcp } from './lib/integrations.mjs';
+import { mediaSettings } from './lib/media-settings.mjs';
+import { researchIntegrations } from './lib/research-integrations.mjs';
+import { validatedAnswers } from './lib/questions.mjs';
 import { openCodeSettings } from './lib/opencode-settings.mjs';
 import { getCatalog, getClaudeContext, getProviderUsage, installProviderPlugin, providers, runAgent } from './lib/providers.mjs';
 import { createFile, failure, listFiles, openState, projectPath, readText, saveText, searchFiles, writeAtomic } from './lib/workspaces.mjs';
@@ -100,10 +104,13 @@ function validImages(image, photos) {
 export async function startServer({
   dataDir = defaultDataDir, exampleDir = path.join(here, 'example'), port = 0,
   runner = runAgent, catalog = getCatalog, usage = getProviderUsage, claudeContext = getClaudeContext, folderPicker = pickFolder,
-  installPlugin = installProviderPlugin, openProjectItem, desktopTools = {}, preview, secretStorage, temporarySecrets,
+  installPlugin = installProviderPlugin, openProjectItem, openObsidian, desktopTools = {}, preview, secretStorage, temporarySecrets,
 } = {}) {
   const state = await openState(dataDir, exampleDir);
   const openCode = openCodeSettings(dataDir, secretStorage, temporarySecrets);
+  const media = mediaSettings(dataDir, secretStorage, temporarySecrets);
+  const research = researchIntegrations(dataDir);
+  const researchSummary = (settings) => ({ ...settings, canOpenObsidian: !!openObsidian });
   const token = randomBytes(32).toString('hex');
   const active = new Map();
   const catalogCache = new Map();
@@ -202,6 +209,37 @@ export async function startServer({
         for (const key of catalogCache.keys()) if (key.startsWith('opencode:')) catalogCache.delete(key);
         return json(response, settings);
       }
+      if (route === '/api/media-settings' && ['GET', 'PUT'].includes(method)) {
+        if (method === 'GET') return json(response, await media.get());
+        if (request.headers.origin !== origin) throw failure('Bu yerel adres kullanılamıyor.', 403);
+        const input = await parseBody(request, 10_000);
+        const settings = await media.save(input);
+        if (Object.hasOwn(apiProviders, input.service)) catalogCache.delete(input.service);
+        return json(response, settings);
+      }
+      if (route === '/api/research' && method === 'GET') return json(response, researchSummary(await research.get()));
+      if (route === '/api/research/notebook' && method === 'PUT') {
+        if (request.headers.origin !== origin) throw failure('Bu yerel adres kullanılamıyor.', 403);
+        const { url } = await parseBody(request, 6000);
+        return json(response, researchSummary(await research.saveNotebook(url)));
+      }
+      if (route === '/api/research/obsidian' && method === 'PUT') {
+        if (request.headers.origin !== origin) throw failure('Bu yerel adres kullanılamıyor.', 403);
+        const { folder, browse } = await parseBody(request, 10_000);
+        const vault = browse === true ? await folderPicker(locale) : folder;
+        return json(response, researchSummary(browse === true && !vault ? await research.get() : await research.saveVault(vault)));
+      }
+      if (route === '/api/research/obsidian/notes' && method === 'GET') return json(response, await research.notes(query.get('q'), locale));
+      if (route === '/api/research/obsidian/note' && method === 'GET') return json(response, await research.note(query.get('file')));
+      if (route === '/api/research/obsidian/open' && method === 'POST') {
+        if (request.headers.origin !== origin) throw failure('Bu yerel adres kullanılamıyor.', 403);
+        if (!openObsidian) throw failure('Obsidian uygulamasını açmak için masaüstü Konsey’i kullan.');
+        const { file = '' } = await parseBody(request, 10_000);
+        const url = await research.obsidianUrl(file);
+        try { await openObsidian(url); }
+        catch { throw failure('Obsidian açılamadı. Uygulamanın kurulu olduğunu kontrol et.'); }
+        return json(response, { opened: true });
+      }
       if (route === '/api/file/attachment' && method === 'POST') {
         if (request.headers.origin !== origin) throw failure('Bu yerel adres kullanılamıyor.', 403);
         if (request.headers['content-type'] !== 'application/octet-stream') throw failure('Geçersiz dosya işlemi.', 415);
@@ -219,7 +257,7 @@ export async function startServer({
         const body = method === 'POST' ? await parseBody(request, 150_000) : Object.fromEntries(query);
         const project = state.project(body.project);
         const { provider } = body;
-        if (!Object.hasOwn(providers, provider)) throw failure('Geçersiz sağlayıcı.');
+        if (!Object.hasOwn(providers, provider) || Object.hasOwn(apiProviders, provider) || provider === 'muse') throw failure('Geçersiz sağlayıcı.');
         if (method === 'GET') return json(response, { servers: state.mcp(project.id, provider) });
         if (body.kind === 'mcp') return json(response, { servers: await state.addMcp(project.id, provider, parseMcp(body)) });
         if (body.kind === 'skill') {
@@ -228,6 +266,7 @@ export async function startServer({
         }
         if (body.kind === 'plugin') {
           if (provider === 'opencode') throw failure('OpenCode eklentilerini OpenCode JSON ayarlarına ekle.');
+          if (provider === 'kimi') throw failure('Bu sağlayıcı için eklenti kurulumu desteklenmiyor.');
           const { reference } = body;
           if (typeof reference !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}(?:@[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99})?$/.test(reference) ||
               (provider !== 'antigravity' && !reference.includes('@'))) throw failure('Geçerli bir eklenti adı gir.');
@@ -274,7 +313,8 @@ export async function startServer({
         }
         const cacheKey = provider === 'opencode' ? `opencode:${project.id}` : provider;
         if (!catalogCache.has(cacheKey) || query.get('refresh') === '1') {
-          const load = async () => catalog(provider, project.root, provider === 'opencode' ? await openCode.launch() : undefined);
+          const load = async () => catalog(provider, project.root, provider === 'opencode' ? await openCode.launch()
+            : Object.hasOwn(apiProviders, provider) ? { apiKey: await media.key(provider) } : undefined);
           catalogCache.set(cacheKey, load().catch((error) => { catalogCache.delete(cacheKey); throw error; }));
         }
         return json(response, await catalogCache.get(cacheKey));
@@ -320,12 +360,19 @@ export async function startServer({
         return json(response, { ok: true });
       }
       if (route === '/api/turn' && method === 'POST') {
-        const { id, turn, provider, project, prompt, model, effort, mode, resume, options, image, photos, goal, resumeGoal, fork, fallbackHistory } = await parseBody(request);
+        const { id, turn, provider, project, prompt, conversation, model, effort, mode, resume, options, image, photos, goal, resumeGoal, fork, fallbackHistory } = await parseBody(request);
+        const effortPattern = provider === 'opencode' ? /^[a-z0-9_-]{0,50}$/i : /^(|none|minimal|low|medium|high|xhigh|max)$/;
+        const validEffort = typeof effort === 'string' && (effortPattern.test(effort) || (provider === 'muse' && effort === 'ultra'));
         if (!/^[\w-]{1,100}$/.test(id) || !Object.hasOwn(providers, provider) || typeof prompt !== 'string' || !prompt.trim() || prompt.length > 110_000 ||
-            typeof model !== 'string' || model.length > 300 || typeof effort !== 'string' || !(provider === 'opencode' ? /^[a-z0-9_-]{0,50}$/i : /^(|none|minimal|low|medium|high|xhigh|max)$/).test(effort) ||
+            typeof model !== 'string' || model.length > 300 || !validEffort ||
             !['plan', 'code'].includes(mode) || (resume && (typeof resume !== 'string' || !/^[\w.-]{1,200}$/.test(resume)))) throw failure('Geçersiz ajan ayarı veya mesaj.');
         if (!validImages(image, photos) ||
             (goal !== undefined && (typeof goal !== 'string' || goal.length > 4000))) throw failure('Geçersiz çizim veya görev hedefi.');
+        const api = Object.hasOwn(apiProviders, provider);
+        if (api && conversation !== undefined && (!Array.isArray(conversation) || conversation.length > 10 ||
+          conversation.some((entry) => !entry || !['user', 'assistant'].includes(entry.role) || typeof entry.content !== 'string' || entry.content.length > 2800))) {
+          throw failure('Geçersiz ajan ayarı veya mesaj.');
+        }
         if (fork && (provider !== 'codex' || resume || ![fork.threadId, fork.lastTurnId].every((value) => typeof value === 'string' && /^[\w.-]{1,200}$/.test(value)) ||
           (fallbackHistory !== undefined && (typeof fallbackHistory !== 'string' || fallbackHistory.length > 16_000)))) throw failure('Geçersiz sohbet dalı.');
         const permissions = ['ask', 'auto', 'full'].includes(options?.permissions) ? options.permissions : 'ask';
@@ -348,7 +395,7 @@ export async function startServer({
           externalMcp: state.mcp(project, provider),
         };
         const cwd = state.project(project).root;
-        const launch = provider === 'opencode' ? await openCode.launch() : undefined;
+        const launch = provider === 'opencode' ? await openCode.launch() : api ? { apiKey: await media.key(provider) } : undefined;
         if (active.has(id)) throw failure('Bu ajan zaten çalışıyor.', 409);
         if (active.size >= 12) throw failure('Aynı anda en fazla 12 ajan çalışabilir.', 409);
         const controller = new AbortController();
@@ -374,19 +421,32 @@ export async function startServer({
           entry.steer = handler && !controller.signal.aborted ? handler : null;
           emit('steering', { ready: !!entry.steer });
         };
-        const awaitReply = (type, details) => new Promise((resolve) => {
-          if (controller.signal.aborted) { resolve(false); return; }
+        const awaitReply = (type, details, cancellation) => new Promise((resolve) => {
+          if (controller.signal.aborted || cancellation?.aborted) { resolve(false); return; }
           const requestId = randomUUID();
-          approvals.set(requestId, (value) => { approvals.delete(requestId); resolve(value); });
+          const settleReply = (value) => {
+            const answer = details.kind === 'input' ? validatedAnswers(details.questions, value, details.requireAll) : value;
+            if (details.kind === 'input' && answer === undefined) throw failure('Sorular için geçerli bir yanıt seç veya yaz.');
+            approvals.delete(requestId);
+            cancellation?.removeEventListener('abort', cancelled);
+            resolve(answer);
+          };
+          const cancelled = () => {
+            settleReply(false);
+            emit('approvalResolved', { requestId, nativeId: details.nativeId });
+          };
+          approvals.set(requestId, settleReply);
+          cancellation?.addEventListener('abort', cancelled, { once: true });
           emit(type, { requestId, ...details });
         });
-        const ask = (details) => awaitReply('approval', details);
+        const ask = (details, cancellation) => awaitReply('approval', details, cancellation);
         const delegate = (details) => awaitReply('delegate', details);
         const mcpRoute = `/mcp/${randomBytes(32).toString('hex')}`;
-        const endpoint = createAgentTools({ options: settings, desktopTools, ask, delegate, signal: controller.signal, id, locale, permissionPrompt: provider === 'claude' && mode === 'code' && permissions !== 'full' });
+        const endpoint = !api && provider !== 'muse' && createAgentTools({ options: settings, desktopTools, ask, delegate, signal: controller.signal, id, locale,
+          permissionPrompt: provider === 'claude', approveClaudeTools: mode === 'code' && permissions !== 'full' });
         if (endpoint) mcp.set(mcpRoute, endpoint);
         try {
-          const status = await runner({ cwd, provider, prompt, model, effort, mode, resume, fork, fallbackHistory, emit, ask, setSteer, signal: controller.signal, settings, image, photos, goal, resumeGoal: resumeGoal === true, locale, mcpUrl: endpoint ? `${origin}${mcpRoute}` : '', launch });
+          const status = await runner({ cwd, provider, prompt, conversation: api ? conversation?.map(({ role, content }) => ({ role, content })) : undefined, model, effort, mode, resume, fork, fallbackHistory, emit, ask, setSteer, signal: controller.signal, settings, image, photos, goal, resumeGoal: resumeGoal === true, locale, mcpUrl: endpoint ? `${origin}${mcpRoute}` : '', launch });
           emit('done', { status });
         } catch (error) {
           emit('error', { message: translate(locale, error.message) });

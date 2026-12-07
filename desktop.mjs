@@ -3,6 +3,7 @@ import { app, BrowserWindow, dialog, Menu, safeStorage, shell } from 'electron';
 import { startServer } from './server.mjs';
 import { createDesktopTools } from './lib/electron-tools.mjs';
 import { createPreview } from './lib/preview.mjs';
+import { notebookLink } from './lib/research-integrations.mjs';
 import { translate } from './ui/i18n.js';
 
 app.setName('Konsey');
@@ -43,7 +44,11 @@ function configureWindow(window, url) {
     } catch { return false; }
   };
   const contents = window.webContents;
-  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  contents.setWindowOpenHandler(({ url }) => {
+    const target = ['https://copilot.microsoft.com/', 'https://aistudio.google.com/apikey'].includes(url) ? url : notebookLink(url);
+    if (target) void shell.openExternal(target).catch(() => {});
+    return { action: 'deny' };
+  });
   contents.on('will-navigate', (event) => { if (!isWorkbench(event.url)) event.preventDefault(); });
   contents.on('will-redirect', (event) => { if (!isWorkbench(event.url)) event.preventDefault(); });
   contents.session.setPermissionCheckHandler((sender, permission, origin) =>
@@ -69,6 +74,7 @@ async function open() {
   Menu.setApplicationMenu(null);
   local = await startServer({
     folderPicker: pickFolder,
+    openObsidian: (url) => shell.openExternal(url),
     secretStorage: process.platform !== 'linux' || ['gnome_libsecret', 'kwallet', 'kwallet5', 'kwallet6'].includes(safeStorage.getSelectedStorageBackend()) ? safeStorage : undefined,
     temporarySecrets: process.platform === 'linux',
     async openProjectItem(file, action) {

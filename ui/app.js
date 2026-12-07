@@ -30,6 +30,7 @@ const paths = {
   antigravity: '<path d="M12 2c1 6 4 9 10 10-6 1-9 4-10 10-1-6-4-9-10-10 6-1 9-4 10-10Z" fill="currentColor" stroke="none"/>',
   opencode: '<path d="M8 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h2m8-16h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-2"/><path d="M9 14l3-4 3 4"/>',
   copilot: '<rect x="4" y="7" width="16" height="12" rx="4"/><path d="M12 7V4M9 12v2m6-2v2m-2 3h-2M4 12H2m18 0h2"/>',
+  cloud: '<path d="M6 17a4 4 0 1 1 1-7.9 5 5 0 0 1 9.6.3A3.8 3.8 0 1 1 18 17Z"/>',
   checklist: '<rect x="4" y="4" width="16" height="17" rx="2"/><path d="m7 9 1 1 2-2m3 1h4m-10 6 1 1 2-2m3 1h4"/>',
   bolt: '<path d="m13 2-8 12h6l-1 8 9-12h-6l1-8Z"/>',
   speed: '<path d="M5 19a9 9 0 1 1 14 0H5ZM12 13l4-4"/><circle cx="12" cy="13" r="1"/>',
@@ -65,7 +66,7 @@ function button(className, title, ...children) {
   return node;
 }
 function option(value, name) { const node = el('option', '', name); node.value = value; return node; }
-function providerIcon(id) { return el('span', `provider-icon ${id}`, icon(id)); }
+function providerIcon(id) { return el('span', `provider-icon ${id}`, icon(paths[id] ? id : providers[id]?.api ? 'cloud' : 'terminal')); }
 
 const token = location.hash.slice(1) || sessionStorage.getItem('tezgah-token') || '';
 if (location.hash && token) {
@@ -78,9 +79,19 @@ const providers = {
   antigravity: { name: 'Antigravity', login: 'agy' },
   opencode: { name: 'OpenCode', login: 'opencode auth login' },
   copilot: { name: 'GitHub Copilot', login: 'copilot login' },
+  grok: { name: 'Grok', login: 'grok login' },
+  kimi: { name: 'Kimi', login: 'kimi login' },
+  muse: { name: 'Muse', login: 'muse login' },
+  deepseek: { name: 'DeepSeek', api: true },
+  perplexity: { name: 'Perplexity', api: true },
+  refuseless: { name: 'Refuseless', api: true },
+  gemini: { name: 'Google AI Studio', api: true },
 };
-const effortLabels = { '': 'Otomatik', none: 'Yok', minimal: 'Asgari', low: 'Düşük', medium: 'Orta', high: 'Yüksek', xhigh: 'Çok yüksek', max: 'En yüksek' };
-const statusLabels = { ready: 'CLI bağlı', login: 'Oturum açılmalı', missing: 'CLI bulunamadı', unknown: 'Durum doğrulanamadı', loading: 'Kontrol ediliyor' };
+const usesWorkspaceBridge = (provider) => !providers[provider]?.api && provider !== 'muse';
+const effortLabels = { '': 'Otomatik', none: 'Yok', minimal: 'Asgari', low: 'Düşük', medium: 'Orta', high: 'Yüksek', xhigh: 'Çok yüksek', max: 'En yüksek', ultra: 'Ultra' };
+const statusLabels = { ready: 'CLI bağlı', installed: 'CLI kurulu', login: 'Oturum açılmalı', missing: 'CLI bulunamadı', unknown: 'Durum doğrulanamadı', loading: 'Kontrol ediliyor' };
+const connectionStatus = (id, status) => providers[id]?.api && ['ready', 'login'].includes(status)
+  ? status === 'ready' ? 'API bağlı' : 'API anahtarını kontrol et' : statusLabels[status];
 const approvalLabels = { ask: 'Onay iste', auto: 'Benim için onayla', full: 'Tam erişim' };
 const goalLabels = { active: 'Etkin', paused: 'Duraklatıldı', blocked: 'Beklemede', complete: 'Tamamlandı', usageLimited: 'Kullanım sınırı', budgetLimited: 'Bütçe sınırı' };
 const stageLabels = {
@@ -150,6 +161,7 @@ const modelLabel = (agent) => t(catalogModel(agent)?.name || agent.modelName || 
 const isDirty = (tab) => tab && tab.text !== tab.disk;
 const modelKey = (agent) => JSON.stringify([agent.provider, agent.model]);
 const profile = (agent) => ({ permissions: 'ask', ...modelProfiles.get(modelKey(agent)) });
+const attachedChrome = (agent) => agent.chromeTab?.model === modelKey(agent) ? agent.chromeTab : null;
 const activeEffort = (agent) => profile(agent).effort ?? agent.effort;
 const activeMode = (agent) => profile(agent).mode ?? agent.mode;
 const activeBranch = (agent) => agent?.branchId || 'main';
@@ -444,11 +456,11 @@ function renderWorkerMonitor() {
     const worker = agentOf(job.sourceAgentId || job.workerId);
     const active = busy.get(worker?.id);
     const run = (job.nativeId ? active?.nativeJobs.get(job.nativeId) === job : active?.jobId === job.id) ? active : null;
-    const approvals = worker && run ? [...run.approvals.values()].filter((event) => job.nativeId ? event.nativeId === job.nativeId :
-      !run.nativeJobs.has(event.nativeId)).map((event) => {
+    const pending = worker && run ? [...run.approvals.values()].filter((event) => job.nativeId ? event.nativeId === job.nativeId : !run.nativeJobs.has(event.nativeId)) : [];
+    const approvals = pending.map((event) => {
       event.monitorCard ??= approvalCard(worker, event);
       return event.monitorCard;
-    }) : [];
+    });
     const partial = !job.nativeId && run && [...run.outputs.values()].at(-1)?.text;
     const result = job.result || (!job.nativeId && workingJob(job) ? partial || run?.activity : '');
     let row = current.get(job.id);
@@ -465,7 +477,7 @@ function renderWorkerMonitor() {
     const task = row.querySelector('.worker-task');
     task.hidden = !job.prompt;
     task.textContent = job.prompt || '';
-    row.querySelector('header > small').textContent = t(approvals.length ? (approvals.every((event) => event.kind === 'input') ? 'Yanıt bekleniyor…' : 'Onay bekliyor') : statuses[job.status]);
+    row.querySelector('header > small').textContent = t(pending.length ? (pending.every((event) => event.kind === 'input') ? 'Yanıt bekleniyor…' : 'Onay bekliyor') : statuses[job.status]);
     const view = row.querySelector('header > button');
     view.hidden = !!job.nativeId;
     view.title = t('Ajan sohbetini aç');
@@ -742,9 +754,10 @@ function updateAgentControls(agent) {
   ]);
   const actions = button('composer-tool tool-toggle', t('Araçlar ve ekler'), icon('plus'));
   actions.onclick = () => toolsPopover(actions, agent);
-  const permissions = button('composer-tool permissions-toggle', t(agent.provider === 'opencode' ? 'OpenCode ayarları' : 'Onay ayarı · {setting}', { setting: t(approvalLabels[prefs.permissions]) }), icon('shield'));
-  permissions.classList.toggle('full-access', agent.provider !== 'opencode' && prefs.permissions === 'full');
-  permissions.onclick = () => agent.provider === 'opencode' ? openCodeDialog() : approvalPopover(permissions, agent);
+  const api = providers[agent.provider].api;
+  const permissions = button('composer-tool permissions-toggle', t(api ? 'API bağlantıları' : agent.provider === 'opencode' ? 'OpenCode ayarları' : 'Onay ayarı · {setting}', { setting: t(approvalLabels[prefs.permissions]) }), icon('shield'));
+  permissions.classList.toggle('full-access', !api && agent.provider !== 'opencode' && prefs.permissions === 'full');
+  permissions.onclick = () => api ? mediaSettingsDialog() : agent.provider === 'opencode' ? openCodeDialog() : approvalPopover(permissions, agent);
   const fast = supportsFastMode(agent) ? button('composer-tool fast-toggle', t(fastModeOn(agent) ? 'Fast Mode açık' : 'Fast Mode kapalı'), icon('speed')) : null;
   if (fast) {
     fast.setAttribute('aria-pressed', fastModeOn(agent));
@@ -755,7 +768,7 @@ function updateAgentControls(agent) {
   layout.controls.replaceChildren(model, effort, mode, el('span', 'composer-spacer'), el('div', 'composer-end', fast, actions, permissions, layout.steer, layout.stop, layout.send));
   updateSendControls(agent, layout);
   const status = pendingFolder(agent) ? t('Tur bitince çalışma klasörü · {project}', { project: projectOf(editorProject)?.name })
-    : running ? t('Ajan çalışıyor') : chosenMode === 'plan' ? t(agent.provider === 'opencode' ? 'Plan modu' : 'Salt okunur planlama') : t(statusLabels[providerCatalog(agent.provider, agent.project)?.status] || 'CLI bağlantısı kontrol ediliyor');
+    : running ? t('Ajan çalışıyor') : chosenMode === 'plan' ? t(['opencode', 'grok', 'kimi'].includes(agent.provider) ? 'Plan modu' : 'Salt okunur planlama') : t(connectionStatus(agent.provider, providerCatalog(agent.provider, agent.project)?.status) || 'Kontrol ediliyor');
   layout.note.replaceChildren(el('span', '', status), layout.usage, el('span', 'keyboard-hint', el('kbd', '', '↵'),
     t(running || messageQueues.has(agent.id) ? ' kuyruğa ekle · ' : ' gönder · '),
     ...(running ? [el('kbd', '', 'Ctrl ↵'), t(' yönlendir · ')] : []), el('kbd', '', '⇧ ↵'), t(' yeni satır')));
@@ -769,7 +782,8 @@ function updateAgentControls(agent) {
     updateAgentControls(agent);
   }));
   if (agent.image) chips.push(contextChip('draw', t('Çizim'), () => { agent.image = ''; updateAgentControls(agent); }));
-  if (agent.chromeTab?.model === modelKey(agent)) chips.push(contextChip('monitor', `Chrome · ${agent.chromeTab.title}`, () => { agent.chromeTab = null; updateAgentControls(agent); }));
+  const chrome = attachedChrome(agent);
+  if (chrome) chips.push(contextChip('monitor', `Chrome · ${chrome.title}`, () => detachChrome(agent)));
   if (agent.goal) {
     const suffix = t(goalLabels[agent.goalStatus]);
     const edit = button('attachment', t('Görev hedefini düzenle'), icon('target'), el('span', '', suffix ? `${suffix} · ${agent.goal}` : agent.goal));
@@ -1062,6 +1076,68 @@ function formatted(text) {
   return fragment;
 }
 
+function questionFields(card, event, reply) {
+  const draft = event.answerDraft ??= new Map();
+  const refresh = event.refreshQuestionCards ??= new Set();
+  const submit = button('button-primary', '', t('Yanıtla'));
+  const controls = event.questions.map((question) => {
+    const state = draft.get(question.id) ?? { choices: new Set(), text: '' };
+    draft.set(question.id, state);
+    const fieldset = el('fieldset', 'input-question', el('legend', '', question.header || question.question));
+    if (question.header) fieldset.append(el('p', '', question.question));
+    const options = question.options.map((choice) => {
+      const pick = button('question-option', '', el('strong', '', choice.label), choice.description && el('small', '', choice.description));
+      pick.onclick = () => {
+        if (question.multiSelect && state.choices.has(choice.label)) state.choices.delete(choice.label);
+        else {
+          if (!question.multiSelect) { state.choices.clear(); state.text = ''; }
+          state.choices.add(choice.label);
+        }
+        for (const render of refresh) render();
+      };
+      return [choice.label, pick];
+    });
+    if (options.length) fieldset.append(el('div', 'question-options', ...options.map(([, pick]) => pick)));
+    const input = question.isOther || !options.length ? el('input') : null;
+    if (input) {
+      input.type = question.isSecret ? 'password' : 'text';
+      input.maxLength = 2000;
+      input.autocomplete = 'off';
+      input.oninput = () => {
+        state.text = input.value;
+        if (!question.multiSelect && state.text.trim()) state.choices.clear();
+        for (const render of refresh) render();
+      };
+      fieldset.append(field(t('Kendi yanıtın'), input));
+    }
+    card.append(fieldset);
+    return { question, state, options, input };
+  });
+  const answers = () => Object.fromEntries(controls.flatMap(({ question, state }) => {
+    const values = [...state.choices, ...(state.text.trim() ? [question.isSecret ? state.text : state.text.trim()] : [])];
+    return values.length ? [[question.id, values]] : [];
+  }));
+  const render = () => {
+    for (const { state, options, input } of controls) {
+      for (const [label, pick] of options) pick.setAttribute('aria-pressed', String(state.choices.has(label)));
+      if (input && input.value !== state.text) input.value = state.text;
+    }
+    const count = Object.keys(answers()).length;
+    submit.disabled = event.replying || !count || (event.requireAll && count !== controls.length);
+  };
+  refresh.add(render);
+  render();
+  submit.onclick = () => reply(answers());
+  return submit;
+}
+
+function removeApproval(run, requestId) {
+  run.approvals.delete(requestId);
+  if (!['Onay bekliyor', 'Yanıt bekleniyor…'].includes(run.activity)) return;
+  const pending = [...run.approvals.values()];
+  run.activity = !pending.length ? 'Ajan çalışıyor' : pending.every((item) => item.kind === 'input') ? 'Yanıt bekleniyor…' : 'Onay bekliyor';
+}
+
 function approvalCard(agent, event) {
   const card = el('div', 'approval', el('strong', '', t(event.title)));
   if (event.detail) card.append(el('pre', '', event.detail));
@@ -1075,6 +1151,7 @@ function approvalCard(agent, event) {
         node.setAttribute('aria-busy', String(pending));
         for (const control of node.querySelectorAll('button, input')) control.disabled = pending;
       }
+      for (const render of event.refreshQuestionCards ?? []) render();
     };
     setReplying(true);
     try {
@@ -1082,29 +1159,12 @@ function approvalCard(agent, event) {
     } catch (error) {
       if (error.status !== 404) { setReplying(false); toast(error.message); return; }
     }
-    run.approvals.delete(event.requestId);
-    if (!run.approvals.size && ['Onay bekliyor', 'Yanıt bekleniyor…'].includes(run.activity)) run.activity = 'Ajan çalışıyor';
+    removeApproval(run, event.requestId);
     renderTranscript(agent);
     if (run.jobId || event.nativeId) renderWorkerMonitor();
   };
   if (event.kind === 'input') {
-    const fields = new Map();
-    for (const question of event.questions ?? []) {
-      const input = document.createElement('input');
-      if (question.isSecret) input.type = 'password';
-      const heading = el('label', 'input-question', el('span', '', question.question), input);
-      fields.set(question.id, input);
-      const options = el('div', 'approval-actions');
-      for (const choice of question.options ?? []) {
-        const pick = button('secondary-button', choice.description || '', choice.label);
-        pick.onclick = () => { input.value = choice.label; };
-        options.append(pick);
-      }
-      card.append(heading, options);
-    }
-    const yes = button('button-primary', '', t('Yanıtla'));
-    yes.onclick = () => reply(Object.fromEntries([...fields].filter(([, input]) => input.value.trim()).map(([id, input]) => [id, input.value])));
-    actions.append(yes);
+    actions.append(questionFields(card, event, reply));
   } else {
     if (event.once !== false) {
       const yes = button('button-primary', '', t('Bir kez izin ver'));
@@ -1453,10 +1513,13 @@ async function submit(agent, handoff) {
   const delegatedBy = handoff?.delegatedBy;
   const mode = handoff?.mode ?? activeMode(agent);
   const owner = liveWorkspace(workspace);
-  const team = !delegatedBy && owner.viewMode === 'orchestrator' && owner.orchestration.leaderId === agent.id
+  const api = providers[agent.provider].api;
+  const team = !delegatedBy && usesWorkspaceBridge(agent.provider) && owner.viewMode === 'orchestrator' && owner.orchestration.leaderId === agent.id
     ? owner.orchestration.workerIds.map((id) => workspaceAgent(workspace, id)).filter(Boolean).map((worker) => ({ id: worker.id, name: worker.name, project: worker.project, provider: worker.provider, model: worker.model, configuration: handoffTarget(worker) })) : [];
   const instruction = team.length ? t('Bu turda Orchestrator olarak çalış. Bağımsız görevleri seçili ajanlara aktar. Son yanıtını vermeden önce görevlerin sonuçlarını topla ve birleştir.') : '';
-  const history = !delegatedBy && agent.transferHistory ? agent.messages.filter((item) => item.project === agent.project && ['user', 'assistant'].includes(item.role)).slice(-6).map((item) => `${item.role === 'user' ? t('Kullanıcı') : t('Ajan')}: ${item.text}`).join('\n\n').slice(-14_000) : '';
+  const recent = !delegatedBy && (api || agent.transferHistory) ? agent.messages.filter((item) => item.project === agent.project && ['user', 'assistant'].includes(item.role)) : [];
+  const conversation = api ? recent.slice(-10).map(({ role, text }) => ({ role, content: text.slice(0, 2800) })) : undefined;
+  const history = api ? '' : recent.slice(-6).map((item) => `${item.role === 'user' ? t('Kullanıcı') : t('Ajan')}: ${item.text}`).join('\n\n').slice(-14_000);
   const priorConversation = history ? t('Aynı projedeki önceki konuşma:\n{history}', { history }) : '';
   const fork = !delegatedBy && agent.provider === 'codex' && !agent.resume ? agent.forkFrom : undefined;
   const attachments = (handoff ? handoff.attachments : agent.attachments) || [];
@@ -1552,6 +1615,10 @@ async function submit(agent, handoff) {
       run.stageAt = null;
       if (!workspaceVisible(workspace)) toast(t('{project} projesi arka planda yanıt bekliyor.', { project: projectOf(workspace.id)?.name || t('Proje') }));
     }
+    if (event.type === 'approvalResolved') {
+      removeApproval(run, event.requestId);
+      if (event.nativeId) run.nativeChanged = true;
+    }
     if (event.type === 'error') {
       run.done = true;
       run.problem = event.message;
@@ -1569,8 +1636,8 @@ async function submit(agent, handoff) {
     redraw();
   };
   try {
-    const chromeTab = agent.chromeTab?.model === modelKey(agent) ? agent.chromeTab.id : '';
-    const response = await request('turn', { method: 'POST', raw: true, signal: stream.signal, body: { id: agent.id, turn, provider: agent.provider, project: agent.project, prompt, model: agent.model, effort: activeEffort(agent), mode, resume: delegatedBy ? '' : agent.resume, fork, fallbackHistory: fork ? priorConversation : undefined, options: { ...profile(agent), fastMode: fastModeOn(agent), chromeTab, workers: team }, image, photos, goal, resumeGoal } });
+    const chromeTab = attachedChrome(agent)?.id ?? '';
+    const response = await request('turn', { method: 'POST', raw: true, signal: stream.signal, body: { id: agent.id, turn, provider: agent.provider, project: agent.project, prompt, conversation, model: agent.model, effort: activeEffort(agent), mode, resume: delegatedBy ? '' : agent.resume, fork, fallbackHistory: fork ? priorConversation : undefined, options: { ...profile(agent), fastMode: fastModeOn(agent), chromeTab, workers: team }, image, photos, goal, resumeGoal } });
     if (run.stopRequested) stopTurn(agent);
     let buffer = '';
     for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
@@ -1627,25 +1694,88 @@ function contextChip(glyph, label, onRemove) {
   return chip;
 }
 
+function detachChrome(agent) {
+  agent.chromeTab = null;
+  updateAgentControls(agent);
+  saveView();
+}
+
 function toolsPopover(anchor, agent) {
   const prefs = profile(agent);
   const plan = activeMode(agent) === 'plan';
+  const bridge = usesWorkspaceBridge(agent.provider);
   openPopover(anchor, () => [
     el('div', 'popover-heading', t('Mesaja ekle')),
     menuButton('folder', t('Dosya ve klasörler'), () => attachmentDialog(agent)),
+    menuButton('file', t('Obsidian notu'), () => obsidianNotesDialog(agent)),
     menuButton('target', t('Görev hedefi'), () => goalDialog(agent), { checked: !!agent.goal }),
     menuButton('draw', t('Çizim ekle'), () => sketchDialog(agent), { checked: !!agent.image, disabled: catalogModel(agent)?.supportsVision === false }),
     menuButton('checklist', t('Plan modu'), () => setMode(agent, plan ? 'code' : 'plan'), { checked: plan }),
-    el('div', 'popover-heading', t('Bu modelin araçları')),
-    menuButton('monitor', t('Tarayıcı kullanımı'), () => saveModelOption(agent, 'browser', !prefs.browser), { checked: prefs.browser, disabled: plan || !availableTools.includes('browser') }),
-    menuButton('monitor', t('Google Chrome bağla'), () => chromeDialog(agent), { checked: agent.chromeTab?.model === modelKey(agent), disabled: plan || !availableTools.includes('chromeTabs') }),
-    menuButton('terminal', t('Bilgisayar kullanımı'), () => saveModelOption(agent, 'computer', !prefs.computer), { checked: prefs.computer, disabled: plan || !availableTools.includes('computer') }),
-    ...(agent.provider === 'claude' ? [menuButton('monitor', 'Claude in Chrome', () => saveModelOption(agent, 'chrome', !prefs.chrome), { checked: prefs.chrome, disabled: plan })] : []),
-    ...(plan ? [el('div', 'popover-empty', t('Tarayıcı ve bilgisayar araçları kod modunda kullanılabilir.'))] : !availableTools.length ? [el('div', 'popover-empty', t('Masaüstü araçları Electron penceresinde kullanılabilir.'))] : []),
+    ...(bridge ? [el('div', 'popover-heading', t('Bu modelin araçları')),
+      menuButton('settings', t('Bilgisayar ve tarayıcı kontrolü'), () => desktopControlsDialog(agent)),
+      menuButton('monitor', t('Tarayıcı kullanımı'), () => saveModelOption(agent, 'browser', !prefs.browser), { checked: prefs.browser, disabled: plan || !availableTools.includes('browser') }),
+      menuButton('monitor', t('Google Chrome bağla'), () => chromeDialog(agent), { checked: !!attachedChrome(agent), disabled: plan || !availableTools.includes('chromeTabs') }),
+      menuButton('terminal', t('Bilgisayar kullanımı'), () => saveModelOption(agent, 'computer', !prefs.computer), { checked: prefs.computer, disabled: plan || !availableTools.includes('computer') }),
+      ...(agent.provider === 'claude' ? [menuButton('monitor', 'Claude in Chrome', () => saveModelOption(agent, 'chrome', !prefs.chrome), { checked: prefs.chrome, disabled: plan })] : []),
+      ...(plan ? [el('div', 'popover-empty', t('Tarayıcı ve bilgisayar araçları kod modunda kullanılabilir.'))] : !availableTools.length ? [el('div', 'popover-empty', t('Masaüstü araçları Electron penceresinde kullanılabilir.'))] : []),
+    ] : []),
   ]);
 }
 
-function chromeDialog(agent) {
+function desktopControlsDialog(initialAgent = selected()) {
+  openDialog(t('Bilgisayar ve tarayıcı kontrolü'), (body, close) => {
+    const select = el('select', '', ...agents.map((agent) => option(agent.id, `${agent.name} · ${modelLabel(agent)}`)));
+    select.value = agentOf(initialAgent?.id)?.id ?? agents[0]?.id ?? '';
+    select.disabled = !agents.length;
+    const content = el('div', 'desktop-control-list');
+    const notice = el('p', 'integration-status');
+    notice.setAttribute('role', 'status');
+    const done = button('button-primary', '', t('Tamam'));
+    done.onclick = close;
+    body.append(field(t('Ajan'), select), content, notice, el('div', 'dialog-actions', done));
+    select.onchange = render;
+    render();
+
+    function render() {
+      const agent = agentOf(select.value);
+      if (!agent) { content.replaceChildren(); notice.textContent = t('Kontrol ayarları için önce bir ajan ekle.'); return; }
+      const prefs = profile(agent);
+      const bridge = usesWorkspaceBridge(agent.provider);
+      const plan = activeMode(agent) === 'plan';
+      const running = busy.has(agent.id);
+      const editable = bridge && !plan && !running;
+      const chrome = attachedChrome(agent);
+      const target = chrome ? t('Chrome sekmesi · {title}', { title: chrome.title }) : t('Konsey tarayıcısı');
+      const toggle = (key, title, detail) => {
+        const input = el('input');
+        input.type = 'checkbox';
+        input.checked = !!prefs[key];
+        input.disabled = !editable || !availableTools.includes(key);
+        input.onchange = () => saveModelOption(agent, key, input.checked);
+        return el('label', 'desktop-control-row', el('span', '', el('strong', '', t(title)), el('small', '', detail)), input);
+      };
+      const attach = button('secondary-button', '', icon('monitor'), t(chrome ? 'Chrome sekmesini değiştir' : 'Google Chrome bağla'));
+      attach.disabled = !editable || !availableTools.includes('browser') || !availableTools.includes('chromeTabs');
+      attach.onclick = () => chromeDialog(agent, () => desktopControlsDialog(agent));
+      const detach = chrome && button('secondary-button', '', t('Chrome sekmesini ayır'));
+      if (detach) {
+        detach.disabled = running;
+        detach.onclick = () => { detachChrome(agent); render(); };
+      }
+      const browserLabel = availableTools.includes('browser') ? target : t('Masaüstü Konsey’de kullanılabilir.');
+      const computerLabel = availableTools.includes('computer') ? t('Windows ana ekranı') : t('Windows masaüstünde kullanılabilir.');
+      content.replaceChildren(toggle('browser', 'Tarayıcı kullanımı', browserLabel), el('div', 'dialog-actions', detach, attach),
+        toggle('computer', 'Bilgisayar kullanımı', computerLabel));
+      notice.textContent = t(!bridge ? 'Bu sağlayıcı Konsey’in bilgisayar ve tarayıcı araçlarını kullanamıyor.'
+        : running ? 'Kontrolleri değiştirmek için ajan turunun bitmesini bekle.'
+          : plan ? 'Tarayıcı ve bilgisayar araçları kod modunda kullanılabilir.'
+            : 'Ayarlar model bazında kaydedilir. Konsey her araç eylemi için onay ister.');
+    }
+  });
+}
+
+function chromeDialog(agent, onReturn) {
+  const originalModel = modelKey(agent);
   openDialog(t('Google Chrome bağla'), (body, close) => {
     const tabs = el('div', 'chrome-tabs');
     const status = el('p');
@@ -1660,9 +1790,10 @@ function chromeDialog(agent) {
         for (const entry of entries) {
           const select = button('chrome-tab', entry.url, icon('monitor'), el('span', '', el('strong', '', entry.title || entry.url), el('small', '', entry.url)));
           select.onclick = () => {
-            agent.chromeTab = { id: entry.id, title: entry.title || entry.url, model: modelKey(agent) };
+            if (agentOf(agent.id) !== agent || modelKey(agent) !== originalModel || busy.has(agent.id) || activeMode(agent) !== 'code') return;
+            agent.chromeTab = { id: entry.id, title: entry.title || entry.url, model: originalModel };
             saveModelOption(agent, 'browser', true);
-            close();
+            (onReturn ?? close)();
           };
           tabs.append(select);
         }
@@ -1670,7 +1801,9 @@ function chromeDialog(agent) {
       finally { refresh.disabled = false; }
     };
     refresh.onclick = load;
-    body.append(status, tabs, el('div', 'dialog-actions', refresh));
+    const back = onReturn && button('secondary-button', '', t('Geri'));
+    if (back) back.onclick = onReturn;
+    body.append(status, tabs, el('div', 'dialog-actions', back, refresh));
     load();
   });
 }
@@ -1979,7 +2112,7 @@ function closePopover(returnFocus = false) {
 
 function effortPopover(anchor, agent, chosenEffort) {
   const model = catalogModel(agent);
-  const levels = model?.efforts ?? (['antigravity', 'opencode', 'copilot'].includes(agent.provider) ? [] : ['low', 'medium', 'high', 'xhigh']);
+  const levels = model?.efforts ?? (['codex', 'claude'].includes(agent.provider) ? ['low', 'medium', 'high', 'xhigh'] : []);
   const pick = (level) => menuButton('bolt', t(effortLabels[level] || level), () => saveModelOption(agent, 'effort', level), { checked: chosenEffort === level });
   const pending = agent.provider === 'copilot' && model && !model.efforts ? el('div', 'popover-empty', t('Düşünme seviyeleri kontrol ediliyor…')) : null;
   const list = el('div', '', ...levels.map(pick), pending);
@@ -2016,11 +2149,13 @@ function modelPopover(anchor, agent) {
     for (const [provider, info] of Object.entries(providers)) {
       const catalog = providerCatalog(provider, agent.project);
       const models = (catalog?.models ?? []).filter((model) => `${info.name} ${t(model.name)} ${model.id}`.toLocaleLowerCase(getLocale()).includes(filter));
-      if (filter && !models.length && !(provider === 'copilot' && info.name.toLocaleLowerCase(getLocale()).includes(filter))) continue;
+      if (filter && !models.length && !info.name.toLocaleLowerCase(getLocale()).includes(filter)) continue;
       groups.push(el('div', 'popover-heading', `${info.name}${catalog?.source === 'example' ? t(' · Örnek modeller') : ''}`));
-      if (!models.length) groups.push(el('div', 'popover-empty', t(statusLabels[catalog?.status] || 'Modeller kontrol ediliyor…')));
+      if (!models.length) groups.push(el('div', 'popover-empty', t(connectionStatus(provider, catalog?.status) || 'Modeller kontrol ediliyor…')));
       if (provider === 'opencode' && !models.length) groups.push(menuButton('settings', t('OpenCode ayarları'), openCodeDialog));
       if (provider === 'copilot' && !models.length) groups.push(menuButton('settings', t('Bağlantılar'), connectionsDialog));
+      if (info.api && !models.length) groups.push(menuButton('settings', t('API bağlantıları'), () => mediaSettingsDialog(provider)));
+      if (['grok', 'kimi', 'muse'].includes(provider) && !models.length) groups.push(menuButton('settings', t('Bağlantılar'), connectionsDialog));
       for (const model of models) {
         const active = provider === agent.provider && model.id === agent.model;
         const pick = button('menu-item model-item', '', providerIcon(provider), el('span', 'model-description', el('strong', '', t(model.name)), el('small', '', model.id || info.name)), active ? el('span', 'check', icon('check')) : null);
@@ -2252,9 +2387,242 @@ function connectionsDialog() {
     integrations.onclick = integrationsDialog;
     const openCode = button('secondary-button', '', icon('opencode'), t('OpenCode ayarları'));
     openCode.onclick = openCodeDialog;
-    body.append(el('p', '', t('Konsey, bilgisayarındaki komut satırı araçlarını ve mevcut oturumlarını kullanır. Aşağıdaki komutlarla terminalden bağlanabilirsin.')), rows,
-      el('div', 'dialog-actions', openCode, integrations, refresh, done));
+    const media = button('secondary-button', '', t('API bağlantıları'));
+    media.onclick = mediaSettingsDialog;
+    body.append(el('p', '', t('Yerel sağlayıcılara terminalden, API sağlayıcılarına API anahtarıyla bağlan.')), rows,
+      el('div', 'dialog-actions', openCode, media, integrations, refresh, done));
     renderConnections();
+  });
+}
+
+function externalLink(url, label) {
+  const link = el('a', 'secondary-button', label);
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  return link;
+}
+
+function notebookDialog() {
+  openDialog('NotebookLM', (body) => {
+    const form = el('form', 'integration-fields');
+    const input = el('input');
+    input.type = 'url';
+    input.maxLength = 2048;
+    input.spellcheck = false;
+    input.placeholder = 'https://notebooklm.google.com/notebook/…';
+    const home = 'https://notebooklm.google.com/';
+    const link = externalLink(home, t('Tarayıcıda aç'));
+    const submit = el('button', 'button-primary', t('Kaydet'));
+    submit.disabled = input.disabled = true;
+    const status = el('p', 'integration-status');
+    status.setAttribute('role', 'status');
+    function show(info) {
+      input.value = info.notebook;
+      link.href = info.notebook || home;
+      submit.disabled = input.disabled = false;
+    }
+    function report(message, error = false) {
+      status.classList.toggle('dialog-error', error);
+      status.textContent = message;
+    }
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      submit.disabled = input.disabled = true;
+      try {
+        show(await request('research/notebook', { method: 'PUT', body: { url: input.value.trim() } }));
+        report(t('Defter bağlantısı kaydedildi.'));
+      } catch (error) {
+        report(error.message, true);
+        submit.disabled = input.disabled = false;
+      }
+    };
+    form.append(field(t('NotebookLM defter bağlantısı'), input), el('div', 'dialog-actions', link, submit), status);
+    body.append(form);
+    request('research').then(show).catch((error) => report(error.message, true));
+  });
+}
+
+function obsidianSettingsDialog() {
+  openDialog('Obsidian', (body) => {
+    const form = el('form', 'integration-fields');
+    const folder = el('input');
+    folder.required = true;
+    folder.spellcheck = false;
+    const status = el('p', 'integration-status');
+    status.setAttribute('role', 'status');
+    const browse = button('secondary-button', '', icon('folder'), t('Gözat'));
+    const unlink = button('secondary-button', '', t('Kasa bağlantısını kaldır'));
+    const notes = button('secondary-button', '', t('Notları göster'));
+    const open = button('secondary-button', '', t('Obsidian’da aç'));
+    const save = el('button', 'button-primary', t('Kasayı bağla'));
+    let current;
+    function render(info) {
+      current = info;
+      folder.value = info.vault;
+      setBusy(false);
+    }
+    function setBusy(busy) {
+      folder.disabled = save.disabled = browse.disabled = busy;
+      unlink.hidden = notes.hidden = open.hidden = !current?.vault;
+      unlink.disabled = notes.disabled = busy;
+      open.disabled = busy || !current?.canOpenObsidian;
+    }
+    async function update(payload) {
+      setBusy(true);
+      status.textContent = '';
+      status.classList.remove('dialog-error');
+      try { render(await request('research/obsidian', { method: 'PUT', body: payload })); }
+      catch (error) { status.classList.add('dialog-error'); status.textContent = error.message; setBusy(false); }
+    }
+    browse.onclick = () => update({ browse: true });
+    unlink.onclick = () => update({ folder: '' });
+    notes.onclick = () => obsidianNotesDialog();
+    open.onclick = () => request('research/obsidian/open', { method: 'POST', body: {} }).catch((error) => toast(error.message));
+    form.onsubmit = (event) => { event.preventDefault(); void update({ folder: folder.value.trim() }); };
+    form.append(field(t('Obsidian kasa klasörü'), folder), el('div', 'dialog-actions', browse, save),
+      el('div', 'dialog-actions', unlink, notes, open), status);
+    body.append(form);
+    setBusy(true);
+    request('research').then(render).catch((error) => { status.classList.add('dialog-error'); status.textContent = error.message; });
+  });
+}
+
+function obsidianNotesDialog(agent) {
+  openDialog(t('Obsidian notları'), (body, close) => {
+    const search = el('input');
+    search.type = 'search';
+    const list = el('div', 'obsidian-note-list');
+    const status = el('p', 'integration-status');
+    status.setAttribute('role', 'status');
+    const setup = button('secondary-button', '', t('Kasa ayarları'));
+    setup.onclick = obsidianSettingsDialog;
+    const open = button('secondary-button', '', t('Obsidian’da aç'));
+    const add = agent && button('button-primary', '', t('Mesaja ekle'));
+    const branch = agent && activeBranch(agent);
+    const project = agent?.project;
+    let settings, selectedFile = '', loadId = 0, debounce;
+    const buttons = new Map();
+    function selectFile(file) {
+      if (selectedFile) buttons.get(selectedFile)?.setAttribute('aria-pressed', 'false');
+      selectedFile = file;
+      if (file) buttons.get(file)?.setAttribute('aria-pressed', 'true');
+      open.disabled = !file || !settings?.canOpenObsidian;
+      if (add) add.disabled = !file;
+    }
+    async function load() {
+      if (!body.isConnected || !settings?.vault) return;
+      const id = ++loadId;
+      selectFile('');
+      buttons.clear();
+      list.replaceChildren();
+      status.textContent = t('Yükleniyor…');
+      try {
+        const data = await request(query('research/obsidian/notes', { q: search.value }));
+        if (id !== loadId || !body.isConnected) return;
+        list.replaceChildren(...data.files.map((file) => {
+          const row = button('menu-item', file, icon('file'), file);
+          row.onclick = () => selectFile(file);
+          row.setAttribute('aria-pressed', 'false');
+          buttons.set(file, row);
+          return row;
+        }));
+        status.textContent = data.files.length ? data.truncated ? t('Daha az sonuç için aramanı daralt.') : '' : t('Markdown notu bulunamadı.');
+      } catch (error) { if (id === loadId) status.textContent = error.message; }
+    }
+    search.oninput = () => { clearTimeout(debounce); loadId += 1; selectFile(''); debounce = setTimeout(load, 180); };
+    open.onclick = () => request('research/obsidian/open', { method: 'POST', body: { file: selectedFile } }).catch((error) => toast(error.message));
+    if (add) add.onclick = async () => {
+      add.disabled = true;
+      try {
+        const note = await request(query('research/obsidian/note', { file: selectedFile }));
+        if (!body.isConnected || switchingProject || agent.branchSwitching || agentOf(agent.id) !== agent || agent.project !== project || activeBranch(agent) !== branch) return;
+        if (!addTextAttachment(agent, { file: `Obsidian / ${note.file}`, text: note.text })) throw new Error(t('Bu mesajın ek kapasitesi dolu.'));
+        close();
+        updateAgentControls(agent);
+        saveView();
+      } catch (error) { status.textContent = error.message; }
+      finally { add.disabled = !selectedFile; }
+    };
+    status.textContent = t('Yükleniyor…');
+    search.disabled = true;
+    selectFile('');
+    body.append(field(t('Obsidian notu ara'), search), list, status, el('div', 'dialog-actions', setup, open, add));
+    request('research').then((info) => {
+      settings = info;
+      search.disabled = !info.vault;
+      if (info.vault) void load();
+      else status.textContent = t('Önce bir Obsidian kasası bağla.');
+    }).catch((error) => { status.textContent = error.message; });
+  });
+}
+
+function mediaSettingsDialog(focusedService) {
+  openDialog(t('API bağlantıları'), (body, close) => {
+    const notice = el('p', 'integration-status', t('Yükleniyor…'));
+    notice.setAttribute('role', 'status');
+    const services = Object.entries(providers).filter(([, info]) => info.api).map(([id, { name }]) => [id, name]);
+    const forms = [...services, ['higgsfield', 'Higgsfield'], ['elevenlabs', 'ElevenLabs']].map(([service, name]) => {
+      const form = el('form', 'media-service');
+      form.setAttribute('aria-label', name);
+      const fields = el('fieldset', 'integration-fields');
+      const key = el('input');
+      key.id = `api-key-${service}`;
+      key.type = 'password';
+      key.autocomplete = 'off';
+      key.spellcheck = false;
+      key.maxLength = 4096;
+      key.required = true;
+      const status = el('small');
+      status.setAttribute('role', 'status');
+      const error = el('p', 'dialog-error integration-status');
+      error.setAttribute('role', 'alert');
+      const remove = button('secondary-button', '', t('Anahtarı kaldır'));
+      remove.hidden = true;
+      remove.onclick = () => save(null);
+      const submit = button('button-primary', '', t('Kaydet'));
+      submit.type = 'submit';
+      form.onsubmit = (event) => { event.preventDefault(); void save(key.value); };
+      fields.disabled = true;
+      fields.append(el('div', 'media-service-heading', el('strong', '', name), status),
+        field(t('{service} API anahtarı', { service: name }), key), error, el('div', 'dialog-actions',
+          service === 'gemini' ? externalLink('https://aistudio.google.com/apikey', t('Google AI Studio’dan anahtar al')) : null, remove, submit));
+      form.append(fields);
+      body.append(form);
+
+      function render(info) {
+        const saved = info.services[service].hasKey;
+        status.textContent = t(saved ? 'Anahtar kayıtlı' : 'Anahtar eklenmedi');
+        key.placeholder = t(saved ? 'Değiştirmek için yeni anahtarı gir' : 'API anahtarını yapıştır');
+        remove.hidden = !saved;
+        fields.disabled = info.storage === 'unavailable';
+      }
+
+      async function save(value) {
+        fields.disabled = true;
+        error.textContent = '';
+        try {
+          const info = await request('media-settings', { method: 'PUT', body: { service, key: value } });
+          key.value = '';
+          render(info);
+          if (providers[service]?.api) void refreshProviderCatalog(service).then(() => saveView());
+        } catch (problem) {
+          error.textContent = problem.message;
+          fields.disabled = false;
+        }
+      }
+      return render;
+    });
+    const done = button('secondary-button', '', t('Tamam'));
+    done.onclick = close;
+    body.prepend(notice);
+    body.append(el('div', 'dialog-actions', done));
+    request('media-settings').then((info) => {
+      for (const render of forms) render(info);
+      notice.textContent = info.storage === 'session' ? t('Sistem anahtarlığı bulunamadı. Anahtarlar bu oturumda bellekte tutulur.')
+        : info.storage === 'unavailable' ? t('API anahtarlarını kaydetmek için masaüstü Konsey’i kullan.') : '';
+      if (body.isConnected && typeof focusedService === 'string') $(`api-key-${focusedService}`)?.focus();
+    }).catch((problem) => { notice.classList.add('dialog-error'); notice.textContent = problem.message; });
   });
 }
 
@@ -2349,7 +2717,7 @@ function openCodeDialog() {
 function integrationsDialog() {
   const project = editorProject;
   openDialog(t('Entegrasyonlar'), (body) => {
-    const provider = el('select', '', ...Object.entries(providers).map(([id, value]) => option(id, value.name)));
+    const provider = el('select', '', ...Object.entries(providers).filter(([id]) => usesWorkspaceBridge(id)).map(([id, value]) => option(id, value.name)));
     provider.id = 'integration-provider';
     provider.value = selected()?.provider || 'codex';
     const kind = el('select', '', option('mcp', 'MCP'), option('skill', 'Skill'), option('plugin', t('Eklenti')));
@@ -2432,7 +2800,7 @@ function integrationsDialog() {
     }
     provider.onchange = () => {
       const plugins = kind.querySelector('[value="plugin"]');
-      plugins.disabled = provider.value === 'opencode';
+      plugins.disabled = ['opencode', 'kimi'].includes(provider.value);
       if (plugins.disabled && kind.value === 'plugin') kind.value = 'mcp';
       render();
     };
@@ -2494,24 +2862,41 @@ function appearanceDialog() {
     mode.onchange = () => { appearance.mode = mode.value; applyAppearance(); drawPalettes(); saveView(); };
     const connections = button('secondary-button', '', t('Sağlayıcı bağlantıları'));
     connections.onclick = connectionsDialog;
+    const media = button('secondary-button', '', t('API bağlantıları'));
+    media.onclick = mediaSettingsDialog;
+    const desktop = button('secondary-button', '', icon('monitor'), t('Bilgisayar ve tarayıcı kontrolü'));
+    desktop.onclick = () => desktopControlsDialog();
     const done = button('button-primary', '', t('Tamam'));
     done.onclick = close;
     drawPalettes();
-    body.append(field(t('Dil'), locale), field(t('Görünüm'), mode), el('div', 'field', el('span', '', t('Renk teması')), swatches), el('div', 'dialog-actions', connections, done));
+    body.append(field(t('Dil'), locale), field(t('Görünüm'), mode), el('div', 'field', el('span', '', t('Renk teması')), swatches), el('div', 'dialog-actions', connections, media, desktop, done));
   });
 }
 
 function renderConnections() {
   const rows = $('connection-rows');
   if (!rows) return;
+  const externalRow = (name, glyph, action) => el('div', 'connection-row', el('span', 'provider-icon', icon(glyph)), el('div', '', el('strong', '', name)), action);
+  const notebook = button('secondary-button', '', t('Defter bağlantısı'));
+  notebook.onclick = notebookDialog;
+  const obsidian = button('secondary-button', '', t('Kasa ayarları'));
+  obsidian.onclick = obsidianSettingsDialog;
   rows.replaceChildren(...Object.entries(providers).map(([id, provider]) => {
     const catalog = providerCatalog(id);
     const status = catalog?.status || 'loading';
     const source = { aliases: t('Model takma adları'), cli: t('CLI kataloğu'), example: t('Örnek model listesi') }[catalog?.source];
+    const label = el('div', '', el('strong', '', provider.name), el('small', '', [t(connectionStatus(id, status)), source].filter(Boolean).join(' · ')));
+    if (provider.api) {
+      const edit = button('secondary-button', '', t('API anahtarı'));
+      edit.onclick = () => mediaSettingsDialog(id);
+      return el('div', 'connection-row', providerIcon(id), label, edit);
+    }
     const copy = button('secondary-button', t('Kopyala: {command}', { command: provider.login }), t('Kopyala'));
     copy.onclick = async () => { try { await navigator.clipboard.writeText(provider.login); toast(t('Komut kopyalandı.')); } catch { toast(provider.login); } };
-    return el('div', 'connection-row', providerIcon(id), el('div', '', el('strong', '', provider.name), el('small', '', [t(statusLabels[status]), source].filter(Boolean).join(' · ')), el('code', '', provider.login)), copy);
-  }));
+    label.append(el('code', '', provider.login));
+    return el('div', 'connection-row', providerIcon(id), label, copy);
+  }), externalRow('Microsoft Copilot', 'monitor', externalLink('https://copilot.microsoft.com/', t('Tarayıcıda aç'))),
+    externalRow('NotebookLM', 'file', notebook), externalRow('Obsidian', 'folder', obsidian));
 }
 
 function refreshOpenCodeCatalog(project, force = false) {
@@ -2537,23 +2922,25 @@ function refreshOpenCodeCatalog(project, force = false) {
   return load;
 }
 
+async function refreshProviderCatalog(id, force = false) {
+  if (id === 'opencode') return refreshOpenCodeCatalog(editorProject, force);
+  try {
+    catalogs[id] = await request(query('catalog', { provider: id, refresh: force ? '1' : '0' }));
+    for (const agent of agents) {
+      if (agent.provider !== id || agent.model || agent.resume || busy.has(agent.id)) continue;
+      const preferred = catalogs[id].models.find((model) => model.isDefault);
+      if (preferred) Object.assign(agent, { model: preferred.id, modelName: preferred.name, effort: preferred.defaultEffort || '' });
+    }
+    if (popRender) popRender();
+    for (const agent of agents) if (!layouts.get(agent.id)?.pane.contains(popAnchor)) updateAgentControls(agent);
+  } catch { catalogs[id] ||= { models: [], status: 'unknown' }; }
+  renderConnections();
+  renderGlobal();
+}
+
 async function refreshCatalogs(force = false) {
   if (force) copilotEffortReads.clear();
-  await Promise.all(Object.keys(providers).map(async (id) => {
-    if (id === 'opencode') return refreshOpenCodeCatalog(editorProject, force);
-    try {
-      catalogs[id] = await request(query('catalog', { provider: id, refresh: force ? '1' : '0' }));
-      for (const agent of agents) {
-        if (agent.provider !== id || agent.model || agent.resume || busy.has(agent.id)) continue;
-        const preferred = catalogs[id].models.find((model) => model.isDefault);
-        if (preferred) Object.assign(agent, { model: preferred.id, modelName: preferred.name, effort: preferred.defaultEffort || '' });
-      }
-      if (popRender) popRender();
-      for (const agent of agents) if (!layouts.get(agent.id)?.pane.contains(popAnchor)) updateAgentControls(agent);
-    } catch { catalogs[id] ||= { models: [], status: 'unknown' }; }
-    renderConnections();
-    renderGlobal();
-  }));
+  await Promise.all(Object.keys(providers).map((id) => refreshProviderCatalog(id, force)));
   saveView();
 }
 
