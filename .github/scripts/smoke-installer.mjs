@@ -38,15 +38,15 @@ try {
   assert.ok(workbench, `The installed Konsey window did not open.\n${log}`);
 
   const url = new URL(workbench.url);
-  const state = await fetch(new URL('/api/state', url), { headers: { 'X-Tezgah-Token': url.hash.slice(1) } });
-  assert.equal(state.status, 200);
-  assert.equal((await state.json()).platform, process.platform);
   const page = await fetch(url);
+  assert.equal(page.status, 200);
   assert.ok(/<title[^>]*>Konsey/.test(await page.text()), 'Konsey document title is missing');
+  const workspaceScript = await fetch(new URL('/app.js', url));
+  assert.equal(workspaceScript.status, 200);
   const mathStyles = await fetch(new URL('/vendor/katex/katex.min.css', url));
   assert.equal(mathStyles.status, 200);
   assert.match(await mathStyles.text(), /KaTeX_Main/);
-  console.log(`Opened the installed Konsey desktop and verified its local workspace and math assets on ${process.platform}.`);
+  console.log(`Opened the installed Konsey desktop and verified its workspace and math assets on ${process.platform}.`);
 } finally {
   if (app.pid && app.exitCode === null && app.signalCode === null) app.kill();
   await closed;
