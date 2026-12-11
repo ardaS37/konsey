@@ -8,6 +8,7 @@
   <link rel="icon" href="/logo.png" type="image/png">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/vendor/katex/katex.min.css">
+  <link rel="stylesheet" href="/vendor/xterm.css">
   <link rel="stylesheet" href="/themes.css">
 </head>
 <body>
@@ -19,6 +20,7 @@
       <button id="workspace-button" class="top-project" type="button"></button>
       <div class="top-spacer"></div>
       <button id="connections" class="connection-button" title="Manage provider connections" data-i18n-title="Sağlayıcı bağlantılarını yönet"><span class="connection-dot"></span><span data-i18n="Bağlantılar">Connections</span></button>
+      <button id="terminal-toggle" class="icon-button panel-button" type="button" aria-controls="terminal-panel" aria-expanded="false" aria-label="Toggle terminal" data-i18n-aria-label="Terminali aç veya gizle" title="Toggle terminal" data-i18n-title="Terminali aç veya gizle" data-icon="terminal" hidden></button>
       <button id="editor-toggle" class="icon-button panel-button" aria-label="Toggle editor" data-i18n-aria-label="Editörü aç veya kapat" title="Toggle editor" data-i18n-title="Editörü aç veya kapat" data-icon="layout"></button>
     </header>
     <div class="workbench">
@@ -97,6 +99,18 @@
         </div>
       </section>
     </div>
+    <section id="terminal-panel" class="terminal-panel" aria-label="Terminal" hidden>
+      <div class="terminal-toolbar">
+        <strong>Terminal</strong>
+        <div id="terminal-tabs" class="terminal-tabs"></div>
+        <select id="terminal-profile" aria-label="Terminal shell" data-i18n-aria-label="Terminal kabuğu" disabled></select>
+        <button id="terminal-add" class="icon-button small" type="button" data-icon="plus" aria-label="New terminal" data-i18n-aria-label="Yeni terminal" title="New terminal" data-i18n-title="Yeni terminal" disabled></button>
+        <button id="terminal-hide" class="icon-button small" type="button" data-icon="down" aria-label="Hide terminal panel" data-i18n-aria-label="Terminal panelini gizle" title="Hide terminal panel" data-i18n-title="Terminal panelini gizle"></button>
+      </div>
+      <div id="terminal-content" class="terminal-content">
+        <p id="terminal-message" class="terminal-message" role="status"></p>
+      </div>
+    </section>
     <footer class="statusbar"><div id="status-project"></div><div id="status-message" role="status"></div><div class="status-right"><span data-icon="monitor"></span><span data-i18n="Yerel çalışma alanı">Local workspace</span></div></footer>
   </div>
   <div id="popover" class="popover" hidden></div>

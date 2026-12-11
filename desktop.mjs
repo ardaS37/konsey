@@ -3,6 +3,7 @@ import { app, BrowserWindow, dialog, Menu, safeStorage, shell } from 'electron';
 import { startServer } from './server.mjs';
 import { createDesktopTools } from './lib/electron-tools.mjs';
 import { createPreview } from './lib/preview.mjs';
+import { createTerminals } from './lib/terminals.mjs';
 import { translate } from './ui/i18n.js';
 
 app.setName('Konsey');
@@ -84,6 +85,7 @@ async function open() {
     },
     desktopTools: desktopTools.handlers,
     preview,
+    terminals: createTerminals(),
     exampleDir: app.isPackaged ? path.join(process.resourcesPath, 'example') : undefined,
   });
 

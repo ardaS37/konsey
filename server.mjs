@@ -25,6 +25,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const resolvePackage = createRequire(import.meta.url).resolve;
 const katexDist = path.dirname(resolvePackage('katex'));
 const domPurifyDist = path.dirname(resolvePackage('dompurify'));
+const xtermRoot = path.dirname(path.dirname(resolvePackage('@xterm/xterm')));
+const xtermFitDist = path.dirname(resolvePackage('@xterm/addon-fit'));
 const javascript = 'text/javascript; charset=utf-8';
 const linux = process.platform === 'linux';
 const localDataRoot = linux ? os.homedir() : process.env.LOCALAPPDATA || os.homedir();
@@ -42,11 +44,15 @@ const staticFiles = {
   '/i18n.js': ['i18n.js', 'text/javascript; charset=utf-8'],
   '/inspector.js': ['inspector.js', 'text/javascript; charset=utf-8'],
   '/markdown.js': ['markdown.js', javascript],
+  '/terminal.js': ['terminal.js', javascript],
   '/logo.png': ['logo.png', 'image/png'],
   '/vendor/marked.js': [resolvePackage('marked'), javascript],
   '/vendor/katex/katex.mjs': [path.join(katexDist, 'katex.mjs'), javascript],
   '/vendor/katex/katex.min.css': [path.join(katexDist, 'katex.min.css'), 'text/css; charset=utf-8'],
   '/vendor/dompurify.mjs': [path.join(domPurifyDist, 'purify.es.mjs'), javascript],
+  '/vendor/xterm.mjs': [path.join(xtermRoot, 'lib', 'xterm.mjs'), javascript],
+  '/vendor/xterm.css': [path.join(xtermRoot, 'css', 'xterm.css'), 'text/css; charset=utf-8'],
+  '/vendor/xterm-fit.mjs': [path.join(xtermFitDist, 'addon-fit.mjs'), javascript],
 };
 
 function json(response, value, status = 200) {
@@ -114,7 +120,7 @@ function validImages(image, photos) {
 export async function startServer({
   dataDir = defaultDataDir, exampleDir = path.join(here, 'example'), port = 0,
   runner = runAgent, catalog = getCatalog, usage = getProviderUsage, claudeContext = getClaudeContext, folderPicker = pickFolder,
-  installPlugin = installProviderPlugin, openProjectItem, openObsidian, desktopTools = {}, preview, secretStorage, temporarySecrets,
+  installPlugin = installProviderPlugin, openProjectItem, openObsidian, desktopTools = {}, preview, terminals, secretStorage, temporarySecrets,
 } = {}) {
   const state = await openState(dataDir, exampleDir);
   const openCode = openCodeSettings(dataDir, secretStorage, temporarySecrets);
@@ -174,7 +180,27 @@ export async function startServer({
       }
       if (request.headers['x-tezgah-token'] !== token) throw failure('Konsey’i başlangıç bağlantısından aç.', 403);
       const query = url.searchParams;
-      if (route === '/api/state' && method === 'GET') return json(response, { ...state.snapshot(), tools: Object.keys(desktopTools), preview: !!preview, fileActions: !!openProjectItem, platform: process.platform });
+      if (route === '/api/state' && method === 'GET') return json(response, { ...state.snapshot(), tools: Object.keys(desktopTools), preview: !!preview, terminals: !!terminals, fileActions: !!openProjectItem, platform: process.platform });
+      if (terminals && (route === '/api/terminal' || route.startsWith('/api/terminal/'))) {
+        const project = state.project(query.get('project'));
+        if (route === '/api/terminal' && method === 'GET') return json(response, { profiles: terminals.profiles() });
+        if (route === '/api/terminal' && method === 'POST') {
+          const id = await terminals.start(project, await parseBody(request, 1024));
+          return json(response, { id }, 201);
+        }
+        if (route === '/api/terminal/read' && method === 'POST') {
+          return json(response, terminals.list(project.id, await parseBody(request, 4096)));
+        }
+        const session = /^\/api\/terminal\/([a-f0-9-]{36})$/.exec(route);
+        if (session && method === 'POST') {
+          terminals.update(project.id, session[1], await parseBody(request, 400_000));
+          return json(response, { ok: true });
+        }
+        if (session && method === 'DELETE') {
+          terminals.stop(project.id, session[1]);
+          return json(response, { ok: true });
+        }
+      }
       if (route === '/api/workspace' && method === 'GET') return json(response, { workspace: state.workspace(query.get('project')) });
       if (route === '/api/workspace' && method === 'PUT') {
         await state.updateWorkspace(query.get('project'), await parseBody(request, 6_000_000));
@@ -489,6 +515,7 @@ export async function startServer({
   return {
     server, url: `${origin}/#${token}`, getLocale,
     async close() {
+      terminals?.close();
       const turns = [...active.values()];
       for (const entry of turns) entry.abort();
       const stopped = new Promise((resolve) => server.close(resolve));

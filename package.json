@@ -15,10 +15,13 @@
     "dist:win": "electron-builder --win nsis --x64 --publish never",
     "dist:linux": "electron-builder --linux AppImage deb rpm --x64 --publish never",
     "dist:rpm": "electron-builder --linux rpm --x64 --publish never",
-    "check": "node --check desktop.mjs && node --check server.mjs && node --check lib/process.mjs && node --check lib/workspaces.mjs && node --check lib/providers.mjs && node --check lib/copilot.mjs && node --check lib/opencode.mjs && node --check lib/opencode-settings.mjs && node --check lib/media-settings.mjs && node --check lib/api-providers.mjs && node --check lib/native-providers.mjs && node --check lib/native-workers.mjs && node --check lib/integrations.mjs && node --check lib/research-integrations.mjs && node --check lib/questions.mjs && node --check lib/agent-tools.mjs && node --check lib/electron-tools.mjs && node --check lib/chrome-tools.mjs && node --check lib/diff.mjs && node --check lib/preview.mjs && node --check ui/app.js && node --check ui/editor.js && node --check ui/markdown.js && node --check ui/inspector.js && node --check ui/i18n.js"
+    "check": "node --check desktop.mjs && node --check server.mjs && node --check lib/process.mjs && node --check lib/workspaces.mjs && node --check lib/providers.mjs && node --check lib/copilot.mjs && node --check lib/opencode.mjs && node --check lib/opencode-settings.mjs && node --check lib/media-settings.mjs && node --check lib/api-providers.mjs && node --check lib/native-providers.mjs && node --check lib/native-workers.mjs && node --check lib/integrations.mjs && node --check lib/research-integrations.mjs && node --check lib/questions.mjs && node --check lib/agent-tools.mjs && node --check lib/electron-tools.mjs && node --check lib/chrome-tools.mjs && node --check lib/diff.mjs && node --check lib/preview.mjs && node --check lib/terminals.mjs && node --check ui/app.js && node --check ui/editor.js && node --check ui/markdown.js && node --check ui/inspector.js && node --check ui/terminal.js && node --check ui/i18n.js"
   },
   "engines": { "node": ">=22.12.0" },
   "dependencies": {
+    "@lydell/node-pty": "1.2.0-beta.18",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
     "dompurify": "3.5.1",
     "katex": "0.19.1",
     "marked": "18.4.1"
@@ -30,6 +33,7 @@
   "build": {
     "appId": "io.github.ardas37.tezgah",
     "files": ["desktop.mjs", "server.mjs", "lib/**", "ui/**", "assets/konsey.ico"],
+    "asarUnpack": ["node_modules/@lydell/node-pty-*/**"],
     "extraResources": [{ "from": "example", "to": "example" }],
     "win": { "icon": "assets/konsey.ico", "extraResources": [{ "from": "assets/computer-use.ps1", "to": "assets/computer-use.ps1" }] },
     "linux": { "icon": "ui/logo.png", "category": "Development", "syncDesktopName": true, "artifactName": "Konsey-${version}-${arch}.${ext}" },

@@ -2,6 +2,7 @@ import { bindEditor, language } from './editor.js';
 import { bindInspector } from './inspector.js';
 import { getLocale, localizePage, setLocale, t } from './i18n.js';
 import { renderMarkdown } from './markdown.js';
+import { bindTerminal } from './terminal.js';
 
 const $ = (id) => document.getElementById(id);
 const paths = {
@@ -132,6 +133,7 @@ let switchingProject = false;
 let projects = [], selectedId, activeFile, editorProject = 'demo', viewMode = 'single', editorVisible = innerWidth > 655, width = 46;
 let rightPanel = 'editor';
 let inspector;
+let terminalPanel;
 let searchTimer;
 let searchVersion = 0;
 let toastTimer, saveTimer, stateWrites = Promise.resolve(), popAnchor, popRender, popPoint;
@@ -317,6 +319,7 @@ function fileIcon(file) {
 
 function renderGlobal() {
   applyAppearance();
+  terminalPanel?.setProject(editorProject);
   $('app').classList.toggle('editor-hidden', !editorVisible);
   $('app').style.setProperty('--editor-width', `${width}%`);
   $('editor-toggle').setAttribute('aria-pressed', editorVisible);
@@ -2771,6 +2774,7 @@ function integrationsDialog() {
 function applyAppearance() {
   document.documentElement.dataset.appearance = appearance.mode;
   document.documentElement.dataset.palette = appearance.palettes[appearance.mode];
+  terminalPanel?.refreshTheme();
 }
 
 function changeLanguage(value) {
@@ -2785,6 +2789,7 @@ function changeLanguage(value) {
   if (openTab()) editor.refreshPosition();
   renderTree();
   inspector?.refreshLanguage();
+  terminalPanel?.refreshLanguage();
   saveView(true);
 }
 
@@ -3404,6 +3409,10 @@ async function init() {
     const view = state.view || {};
     setLocale(view.locale);
     localizePage();
+    if (state.terminals) {
+      $('terminal-toggle').hidden = false;
+      terminalPanel = bindTerminal({ request, query, el, button, icon, option, toast });
+    }
     if (Array.isArray(view.modelProfiles)) for (const [key, values] of view.modelProfiles) modelProfiles.set(key, values);
     if (['terminal', 'standard'].includes(view.appearance?.mode)) appearance.mode = view.appearance.mode;
     for (const mode of ['terminal', 'standard']) if (Object.hasOwn(palettes, view.appearance?.palettes?.[mode])) appearance.palettes[mode] = view.appearance.palettes[mode];
