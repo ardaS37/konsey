@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import http from 'node:http';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -21,6 +22,10 @@ import { createFile, failure, listFiles, openState, projectPath, readText, saveT
 import { normalizeLocale, translate } from './ui/i18n.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const resolvePackage = createRequire(import.meta.url).resolve;
+const katexDist = path.dirname(resolvePackage('katex'));
+const domPurifyDist = path.dirname(resolvePackage('dompurify'));
+const javascript = 'text/javascript; charset=utf-8';
 const linux = process.platform === 'linux';
 const localDataRoot = linux ? os.homedir() : process.env.LOCALAPPDATA || os.homedir();
 const xdgDataRoot = process.env.XDG_DATA_HOME;
@@ -36,7 +41,12 @@ const staticFiles = {
   '/editor.js': ['editor.js', 'text/javascript; charset=utf-8'],
   '/i18n.js': ['i18n.js', 'text/javascript; charset=utf-8'],
   '/inspector.js': ['inspector.js', 'text/javascript; charset=utf-8'],
+  '/markdown.js': ['markdown.js', javascript],
   '/logo.png': ['logo.png', 'image/png'],
+  '/vendor/marked.js': [resolvePackage('marked'), javascript],
+  '/vendor/katex/katex.mjs': [path.join(katexDist, 'katex.mjs'), javascript],
+  '/vendor/katex/katex.min.css': [path.join(katexDist, 'katex.min.css'), 'text/css; charset=utf-8'],
+  '/vendor/dompurify.mjs': [path.join(domPurifyDist, 'purify.es.mjs'), javascript],
 };
 
 function json(response, value, status = 200) {
@@ -153,11 +163,13 @@ export async function startServer({
         return;
       }
       if (!route.startsWith('/api/')) {
-        const asset = Object.hasOwn(staticFiles, route) && staticFiles[route];
+        const font = /^\/vendor\/katex\/fonts\/(KaTeX_[a-z]+-[a-z]+\.woff2)$/i.exec(route);
+        const asset = Object.hasOwn(staticFiles, route) ? staticFiles[route] : font && [path.join(katexDist, 'fonts', font[1]), 'font/woff2'];
         if (method !== 'GET' || !asset) throw failure('Sayfa bulunamadı.', 404);
         const [file, contentType] = asset;
+        const content = await readFile(path.resolve(here, 'ui', file));
         response.writeHead(200, { 'Content-Type': contentType });
-        response.end(await readFile(path.join(here, 'ui', file)));
+        response.end(content);
         return;
       }
       if (request.headers['x-tezgah-token'] !== token) throw failure('Konsey’i başlangıç bağlantısından aç.', 403);

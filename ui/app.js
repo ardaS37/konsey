@@ -1,6 +1,7 @@
 import { bindEditor, language } from './editor.js';
 import { bindInspector } from './inspector.js';
 import { getLocale, localizePage, setLocale, t } from './i18n.js';
+import { renderMarkdown } from './markdown.js';
 
 const $ = (id) => document.getElementById(id);
 const paths = {
@@ -1033,49 +1034,6 @@ function welcome(agent) {
   return el('div', 'welcome', list);
 }
 
-function appendInline(parent, text) {
-  const parts = text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g);
-  for (const part of parts) {
-    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) parent.append(el('code', '', part.slice(1, -1)));
-    else if (part.startsWith('**') && part.endsWith('**') && part.length > 4) parent.append(el('strong', '', part.slice(2, -2)));
-    else parent.append(part);
-  }
-}
-
-function formatted(text) {
-  const fragment = document.createDocumentFragment();
-  const blocks = text.split(/^```[^\n]*\n?/m);
-  blocks.forEach((block, index) => {
-    if (index % 2) { fragment.append(el('pre', '', el('code', '', block.replace(/\n$/, '')))); return; }
-    let paragraph = [], list;
-    const flush = () => {
-      if (paragraph.length) {
-        const p = el('p');
-        appendInline(p, paragraph.join('\n'));
-        fragment.append(p);
-        paragraph = [];
-      }
-    };
-    for (const line of block.split('\n')) {
-      if (!line.trim()) { flush(); list = null; continue; }
-      if (/^#{1,6}\s/.test(line)) {
-        flush(); list = null;
-        const title = el('h3');
-        appendInline(title, line.replace(/^#+\s+/, ''));
-        fragment.append(title);
-      } else if (/^\s*[-*]\s/.test(line)) {
-        flush();
-        if (!list) { list = el('ul'); fragment.append(list); }
-        const item = el('li');
-        appendInline(item, line.replace(/^\s*[-*]\s+/, ''));
-        list.append(item);
-      } else { list = null; paragraph.push(line); }
-    }
-    flush();
-  });
-  return fragment;
-}
-
 function questionFields(card, event, reply) {
   const draft = event.answerDraft ??= new Map();
   const refresh = event.refreshQuestionCards ??= new Set();
@@ -1202,11 +1160,12 @@ function renderTranscript(agent, reset = false) {
   box.querySelector('.welcome')?.remove();
   box.querySelector('.run-progress')?.remove();
   for (const message of agent.messages) {
+    const markdown = ['user', 'assistant'].includes(message.role);
     let bubble = layout.bubbles.get(message.id);
     if (!bubble) {
-      const body = el('div', `message-body ${message.channel === 'plan' ? 'message-plan' : ''}`);
+      const body = el('div', ['message-body', markdown && 'message-markdown', message.channel === 'plan' && 'message-plan'].filter(Boolean).join(' '));
       const name = message.role === 'assistant' ? el('div', 'message-name', providerIcon(message.provider || agent.provider), providers[message.provider || agent.provider].name, message.channel === 'plan' ? ' · Plan' : '') : null;
-      const actions = ['user', 'assistant'].includes(message.role) ? button('icon-button small message-actions', t('Mesaj seçenekleri'), icon('dots')) : null;
+      const actions = markdown ? button('icon-button small message-actions', t('Mesaj seçenekleri'), icon('dots')) : null;
       if (actions) actions.onclick = () => messageMenu(actions, agent, message);
       const node = el('div', `message message-${message.role}`, name, ...(message.role === 'user' ? [actions, body] : [body, actions]));
       box.append(node);
@@ -1219,7 +1178,7 @@ function renderTranscript(agent, reset = false) {
     }
     if (bubble.text !== message.text) {
       bubble.text = message.text;
-      if (message.role === 'assistant') bubble.body.replaceChildren(formatted(message.text));
+      if (markdown) bubble.body.replaceChildren(renderMarkdown(message.text));
       else if (message.role === 'error') bubble.body.replaceChildren(el('div', 'turn-error', t(message.text)));
       else bubble.body.textContent = message.role === 'notice' ? t(message.text) : message.text;
     }

@@ -1,0 +1,171 @@
+name: Publish installers
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing draft release tag
+        required: true
+      source_commit:
+        description: Full commit SHA targeted by the draft
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.release_tag }}
+
+env:
+  RELEASE_TAG: ${{ inputs.release_tag }}
+  SOURCE_COMMIT: ${{ inputs.source_commit }}
+
+jobs:
+  verify-source:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$SOURCE_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          gh release view "$RELEASE_TAG" --json isDraft,targetCommitish --repo "$GITHUB_REPOSITORY" |
+            jq -e --arg sha "$SOURCE_COMMIT" '.isDraft and .targetCommitish == $sha'
+
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_commit }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the source and version
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git merge-base --is-ancestor "$SOURCE_COMMIT" "origin/$DEFAULT_BRANCH"
+          test "$RELEASE_TAG" = "v$(node -p 'require("./package.json").version')"
+
+  build:
+    needs: verify-source
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: linux
+          - runner: windows-2025
+            target: win
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_commit }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Install Linux packaging tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends rpm
+
+      - name: Build the packages
+        shell: bash
+        run: |
+          npm ci --no-audit --no-fund
+          npm run check
+          node --test example/src/format.test.js
+          npm run dist:${{ matrix.target }}
+
+      - name: Check the Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          dpkg-deb --field dist/*.deb Package Version Architecture Depends
+          rpm -qp --queryformat '%{NAME} %{VERSION} %{ARCH}\n' dist/*.rpm
+          file dist/*.AppImage
+
+      - name: Install and open Konsey on Windows
+        if: runner.os == 'Windows'
+        run: |
+          $installer = Get-Item "dist/Konsey-Setup-*-x64.exe" | Select-Object -First 1
+          $destination = Join-Path $env:RUNNER_TEMP 'Konsey'
+          $process = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$destination" -PassThru -Wait -WindowStyle Hidden
+          if ($process.ExitCode -ne 0) { throw "Installer exited with code $($process.ExitCode)" }
+          node .github/scripts/smoke-installer.mjs (Join-Path $destination 'Konsey.exe')
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: installer-${{ matrix.target }}
+          if-no-files-found: error
+          path: |
+            dist/Konsey-*.AppImage
+            dist/Konsey-*.deb
+            dist/Konsey-*.rpm
+            dist/Konsey-Setup-*.exe
+
+  test-linux:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:20.04', 'ubuntu:26.04', 'fedora:44']
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_commit }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: installer-linux
+          path: installers
+
+      - name: Install and open Konsey in the distribution image
+        env:
+          TEST_IMAGE: ${{ matrix.image }}
+        run: |
+          docker run --rm --shm-size=256m \
+            -e DEBIAN_FRONTEND=noninteractive \
+            -v "$PWD/installers:/installers:ro" \
+            -v "$PWD/.github/scripts:/tests:ro" \
+            -v "$(realpath "$(command -v node)"):/usr/local/bin/node:ro" \
+            "$TEST_IMAGE" bash -euc '
+              if command -v dnf >/dev/null; then
+                dnf -y install /installers/*.rpm
+              else
+                apt-get update
+                apt-get -y --no-install-recommends install /installers/*.deb
+              fi
+              node /tests/smoke-installer.mjs /usr/bin/konsey --ozone-platform=headless --no-sandbox
+            '
+
+  publish:
+    needs: [build, test-linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: installer-*
+          merge-multiple: true
+
+      - name: Upload packages and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum Konsey-*.AppImage Konsey-*.deb Konsey-*.rpm Konsey-Setup-*.exe > SHA256SUMS.txt
+          gh release upload "$RELEASE_TAG" Konsey-*.AppImage Konsey-*.deb Konsey-*.rpm Konsey-Setup-*.exe SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
+          gh release edit "$RELEASE_TAG" --draft=false --latest --repo "$GITHUB_REPOSITORY"

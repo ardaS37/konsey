@@ -3,7 +3,6 @@ import { app, BrowserWindow, dialog, Menu, safeStorage, shell } from 'electron';
 import { startServer } from './server.mjs';
 import { createDesktopTools } from './lib/electron-tools.mjs';
 import { createPreview } from './lib/preview.mjs';
-import { notebookLink } from './lib/research-integrations.mjs';
 import { translate } from './ui/i18n.js';
 
 app.setName('Konsey');
@@ -45,8 +44,10 @@ function configureWindow(window, url) {
   };
   const contents = window.webContents;
   contents.setWindowOpenHandler(({ url }) => {
-    const target = ['https://copilot.microsoft.com/', 'https://aistudio.google.com/apikey'].includes(url) ? url : notebookLink(url);
-    if (target) void shell.openExternal(target).catch(() => {});
+    const target = URL.parse(url);
+    if (target && ['https:', 'http:'].includes(target.protocol) && !target.username && !target.password) {
+      void shell.openExternal(target.href).catch(() => {});
+    }
     return { action: 'deny' };
   });
   contents.on('will-navigate', (event) => { if (!isWorkbench(event.url)) event.preventDefault(); });

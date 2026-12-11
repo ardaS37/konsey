@@ -28,6 +28,18 @@ Konsey is a desktop workspace for coding agents and API models on Windows and Li
 
 The screenshots show the bundled sample project and example conversations.
 
+## Install Konsey
+
+Download the x64 installer for your system from the [latest GitHub release](https://github.com/ardaS37/konsey/releases/latest).
+
+| System | Package | Install |
+| --- | --- | --- |
+| Windows 11 | `Konsey-Setup-*-x64.exe` | Run the installer, then open Konsey from Start. The installer is unsigned. |
+| Fedora | `Konsey-*-x86_64.rpm` | Run `sudo dnf install ./Konsey-*-x86_64.rpm` in the download folder. |
+| Ubuntu 20.04 and 26.04 | `Konsey-*-amd64.deb` | Run `sudo apt install ./Konsey-*-amd64.deb` in the download folder. |
+
+Install and sign in to any provider CLI you want to use. The packages include the Konsey desktop app and its example project.
+
 ## Run locally
 
 Install **Node.js 22.12 or later** and **Git** on Windows or Linux. Clone the repository and run these commands.
@@ -72,6 +84,6 @@ Open **Settings → Computer and browser controls** to choose an agent, configur
 - `node --test example/src/format.test.js` runs the sample project’s tests.
 - `npm run serve` starts the browser-based development interface. Desktop tools and the embedded preview use the Electron app.
 - `npm run dist:win` builds an unsigned Windows x64 installer in `dist/`.
-- `npm run dist:linux` builds x86-64 AppImage, Debian, and RPM packages in `dist/` from a Linux build environment. Install the `rpm` build tools for `rpmbuild` when building RPMs. `npm run dist:rpm` builds just the RPM for Fedora. Fedora users can install it with `sudo dnf install ./dist/Konsey-0.2.0-x86_64.rpm`.
+- `npm run dist:linux` builds x86-64 AppImage, Debian, and RPM packages in `dist/` from a Linux build environment. Install the `rpm` build tools for `rpmbuild` when building RPMs. `npm run dist:rpm` builds just the RPM for Fedora.
 
 Konsey stores workspace settings, project paths, and chats in `%LOCALAPPDATA%\Konsey` on Windows and `$XDG_DATA_HOME/konsey` on Linux. The Linux default is `~/.local/share/konsey`. Existing Tezgah and Eksen workspaces continue to use their current folders.
