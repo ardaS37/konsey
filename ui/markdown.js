@@ -4,6 +4,8 @@ import DOMPurify from '/vendor/dompurify.mjs';
 
 const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const escapeHtml = (text) => text.replace(/[&<>"']/g, (character) => entities[character]);
+const visualizationStart = '\uE200visualize\uE202';
+const visualizationEnd = '\uE201';
 const displayRules = [/^\$\$([\s\S]*?)\$\$/, /^\\\[([\s\S]*?)\\\]/];
 const inlineRules = [
   /^\\{1,2}\(([^\n]*?)\\{1,2}\)/,
@@ -39,6 +41,21 @@ const markdown = new Marked({ gfm: true, breaks: true }, {
     },
   },
   extensions: [{
+    name: 'visualization',
+    level: 'inline',
+    start(source) { return source.indexOf(visualizationStart); },
+    tokenizer(source) {
+      if (!source.startsWith(visualizationStart)) return;
+      const end = source.slice(0, 8192).indexOf(visualizationEnd, visualizationStart.length);
+      if (end < 0) return;
+      let path;
+      try { ({ path } = JSON.parse(source.slice(visualizationStart.length, end))); }
+      catch { return; }
+      if (typeof path !== 'string' || !/\.html?$/i.test(path) || /[\u0000-\u001f]/.test(path)) return;
+      return { type: 'visualization', raw: source.slice(0, end + visualizationEnd.length), path };
+    },
+    renderer({ path }) { return `<span data-visualization-path="${escapeHtml(path)}"></span>`; },
+  }, {
     name: 'displayMath',
     level: 'block',
     start(source) {
@@ -66,8 +83,13 @@ const markdown = new Marked({ gfm: true, breaks: true }, {
   }],
 });
 
-export function renderMarkdown(text) {
+export function renderMarkdown(text, visualization) {
   const fragment = DOMPurify.sanitize(markdown.parse(text), { RETURN_DOM_FRAGMENT: true });
+  for (const placeholder of fragment.querySelectorAll('[data-visualization-path]')) {
+    const path = placeholder.dataset.visualizationPath;
+    const name = path.split(/[/\\]/).at(-1);
+    placeholder.replaceWith(visualization?.(path, name) ?? document.createTextNode(name));
+  }
   for (const link of fragment.querySelectorAll('a')) {
     const href = link.getAttribute('href');
     const url = href && URL.parse(href);

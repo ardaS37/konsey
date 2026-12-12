@@ -88,6 +88,8 @@ const providers = {
   perplexity: { name: 'Perplexity', api: true },
   refuseless: { name: 'Refuseless', api: true },
   gemini: { name: 'Google AI Studio', api: true },
+  ollama: { name: 'Ollama', api: true, local: true },
+  lmstudio: { name: 'LM Studio', api: true, local: true },
 };
 const usesWorkspaceBridge = (provider) => !providers[provider]?.api && provider !== 'muse';
 const effortLabels = { '': 'Otomatik', none: 'Yok', minimal: 'Asgari', low: 'Düşük', medium: 'Orta', high: 'Yüksek', xhigh: 'Çok yüksek', max: 'En yüksek', ultra: 'Ultra' };
@@ -108,7 +110,7 @@ const stageLabels = {
 };
 const maxPanels = 8;
 const modelProfiles = new Map();
-const palettes = { dark: 'True Dark', konsey: 'Konsey', darcula: 'Darcula', dracula: 'Dracula', nord: 'Nord', graphite: 'Grafit', amber: 'Kehribar', blue: 'Gece mavisi', green: 'Fosfor' };
+const palettes = { light: 'Aydınlık', dark: 'True Dark', konsey: 'Konsey', darcula: 'Darcula', dracula: 'Dracula', nord: 'Nord', graphite: 'Grafit', amber: 'Kehribar', blue: 'Gece mavisi', green: 'Fosfor' };
 let appearance = { mode: 'terminal', palettes: { terminal: 'dark', standard: 'graphite' } };
 let availableTools = [];
 let platform = '';
@@ -138,6 +140,8 @@ let searchTimer;
 let searchVersion = 0;
 let toastTimer, saveTimer, stateWrites = Promise.resolve(), popAnchor, popRender, popPoint;
 let fileActions = false;
+const commandResults = new Map();
+let comparison = [];
 
 async function request(route, { method = 'GET', body, raw = false, keepalive = false, signal } = {}) {
   const headers = { 'X-Tezgah-Token': token, 'X-Tezgah-Locale': getLocale() };
@@ -191,7 +195,7 @@ function freshAgent(provider, project, name) {
 }
 
 function resetAgentContext(agent) {
-  Object.assign(agent, { resume: '', forkFrom: null, contextUsage: null, sessionCost: null, attachments: [], image: '', photos: [], chromeTab: null, sentGoal: '', goalStatus: '', resumeGoal: false });
+  Object.assign(agent, { resume: '', resumeAuth: undefined, forkFrom: null, contextUsage: null, sessionCost: null, attachments: [], image: '', photos: [], chromeTab: null, sentGoal: '', goalStatus: '', resumeGoal: false });
 }
 
 function setAgentProject(agent, project) {
@@ -213,8 +217,15 @@ function syncAgentProjects() {
 
 function readWorkspace(snapshot, project) {
   const items = (Array.isArray(snapshot?.agents) ? snapshot.agents : [])
-    .filter((entry) => entry && Object.hasOwn(providers, entry.provider) && projectOf(entry.project))
-    .map((entry) => ({ ...entry, projectOverride: entry.projectOverride ?? (entry.project !== project), state: 'idle' }));
+    .filter((entry) => entry && Object.hasOwn(providers, entry.provider))
+    .map((entry) => {
+      const agent = { ...entry, projectOverride: entry.projectOverride ?? (entry.project !== project), state: 'idle' };
+      if (!projectOf(agent.project)) {
+        agent.projectOverride = false;
+        setAgentProject(agent, project);
+      }
+      return agent;
+    });
   const ids = new Set(items.map((agent) => agent.id));
   const team = snapshot?.orchestration;
   const leaderId = ids.has(team?.leaderId) ? team.leaderId : '';
@@ -267,8 +278,8 @@ const workspaceAgent = (workspace, id) => liveWorkspace(workspace).agents.find((
 function workspaceSnapshot(workspace) {
   const { selectedId, viewMode, rightPanel, activeFile, teamId, teamList, orchestration } = workspace;
   return {
-    agents: workspace.agents.map(({ id, name, provider, project, projectOverride, model, modelName, effort, mode, messages, draft, resume, transferHistory, goal, sentGoal, goalStatus, branchId, branches, forkFrom, contextUsage, sessionCost }) => ({
-      id, name, provider, project, projectOverride, model, modelName, effort, mode, draft: draft.slice(0, 60_000), resume, transferHistory, branchId, branches, forkFrom,
+    agents: workspace.agents.map(({ id, name, provider, project, projectOverride, model, modelName, effort, mode, messages, draft, resume, resumeAuth, transferHistory, goal, sentGoal, goalStatus, branchId, branches, forkFrom, contextUsage, sessionCost }) => ({
+      id, name, provider, project, projectOverride, model, modelName, effort, mode, draft: draft.slice(0, 60_000), resume, resumeAuth, transferHistory, branchId, branches, forkFrom,
       goal, sentGoal, goalStatus, contextUsage, sessionCost, messages: storedMessages(messages),
     })),
     selectedId, viewMode, rightPanel, activeFile, teamId, teamList: teamList.map((team) => ({ ...team })), messageQueues: [...workspace.messageQueues],
@@ -357,6 +368,7 @@ function renderGlobal() {
   }));
   renderTeams();
   renderWorkerMonitor();
+  renderBuildResult();
 }
 
 function selectAgent(agent, focus = false) {
@@ -761,7 +773,7 @@ function updateAgentControls(agent) {
   const api = providers[agent.provider].api;
   const permissions = button('composer-tool permissions-toggle', t(api ? 'API bağlantıları' : agent.provider === 'opencode' ? 'OpenCode ayarları' : 'Onay ayarı · {setting}', { setting: t(approvalLabels[prefs.permissions]) }), icon('shield'));
   permissions.classList.toggle('full-access', !api && agent.provider !== 'opencode' && prefs.permissions === 'full');
-  permissions.onclick = () => api ? mediaSettingsDialog() : agent.provider === 'opencode' ? openCodeDialog() : approvalPopover(permissions, agent);
+  permissions.onclick = () => providers[agent.provider].local ? localModelsDialog() : api ? mediaSettingsDialog() : agent.provider === 'opencode' ? openCodeDialog() : approvalPopover(permissions, agent);
   const fast = supportsFastMode(agent) ? button('composer-tool fast-toggle', t(fastModeOn(agent) ? 'Fast Mode açık' : 'Fast Mode kapalı'), icon('speed')) : null;
   if (fast) {
     fast.setAttribute('aria-pressed', fastModeOn(agent));
@@ -1181,7 +1193,7 @@ function renderTranscript(agent, reset = false) {
     }
     if (bubble.text !== message.text) {
       bubble.text = message.text;
-      if (markdown) bubble.body.replaceChildren(renderMarkdown(message.text));
+      if (markdown) bubble.body.replaceChildren(renderMarkdown(message.text, (path, name) => visualizationLink(path, name, message.project || agent.project)));
       else if (message.role === 'error') bubble.body.replaceChildren(el('div', 'turn-error', t(message.text)));
       else bubble.body.textContent = message.role === 'notice' ? t(message.text) : message.text;
     }
@@ -1221,8 +1233,8 @@ function branchName(branch) {
 }
 
 function conversationSnapshot(agent) {
-  const { project, provider, messages, draft, resume, forkFrom, transferHistory, goal, sentGoal, goalStatus, resumeGoal, attachments, image, photos, contextUsage, sessionCost } = agent;
-  return { project, provider, messages, draft, resume, forkFrom, transferHistory, goal, sentGoal, goalStatus, resumeGoal, attachments, image, photos, contextUsage, sessionCost,
+  const { project, provider, messages, draft, resume, resumeAuth, forkFrom, transferHistory, goal, sentGoal, goalStatus, resumeGoal, attachments, image, photos, contextUsage, sessionCost } = agent;
+  return { project, provider, messages, draft, resume, resumeAuth, forkFrom, transferHistory, goal, sentGoal, goalStatus, resumeGoal, attachments, image, photos, contextUsage, sessionCost,
     queue: messageQueues.get(agent.id) ?? [] };
 }
 
@@ -1235,7 +1247,7 @@ function useConversation(agent, branchId, saved) {
   const sameContext = sameProject && saved.provider === agent.provider;
   Object.assign(agent, {
     branchId, messages: saved.messages, draft: saved.draft, state: 'idle',
-    resume: sameContext ? saved.resume : '', forkFrom: sameContext ? saved.forkFrom : null,
+    resume: sameContext ? saved.resume : '', resumeAuth: sameContext ? saved.resumeAuth : undefined, forkFrom: sameContext ? saved.forkFrom : null,
     contextUsage: sameContext ? saved.contextUsage : null,
     sessionCost: sameContext ? saved.sessionCost : null,
     transferHistory: sameContext ? saved.transferHistory : sameProject,
@@ -1479,14 +1491,15 @@ async function submit(agent, handoff) {
   const team = !delegatedBy && usesWorkspaceBridge(agent.provider) && owner.viewMode === 'orchestrator' && owner.orchestration.leaderId === agent.id
     ? owner.orchestration.workerIds.map((id) => workspaceAgent(workspace, id)).filter(Boolean).map((worker) => ({ id: worker.id, name: worker.name, project: worker.project, provider: worker.provider, model: worker.model, configuration: handoffTarget(worker) })) : [];
   const instruction = team.length ? t('Bu turda Orchestrator olarak çalış. Bağımsız görevleri seçili ajanlara aktar. Son yanıtını vermeden önce görevlerin sonuçlarını topla ve birleştir.') : '';
-  const recent = !delegatedBy && (api || agent.transferHistory) ? agent.messages.filter((item) => item.project === agent.project && ['user', 'assistant'].includes(item.role)) : [];
+  const antigravityResume = agent.provider === 'antigravity' && !!agent.resume;
+  const recent = !delegatedBy && (api || agent.transferHistory || antigravityResume) ? agent.messages.filter((item) => item.project === agent.project && ['user', 'assistant'].includes(item.role)) : [];
   const conversation = api ? recent.slice(-10).map(({ role, text }) => ({ role, content: text.slice(0, 2800) })) : undefined;
   const history = api ? '' : recent.slice(-6).map((item) => `${item.role === 'user' ? t('Kullanıcı') : t('Ajan')}: ${item.text}`).join('\n\n').slice(-14_000);
   const priorConversation = history ? t('Aynı projedeki önceki konuşma:\n{history}', { history }) : '';
   const fork = !delegatedBy && agent.provider === 'codex' && !agent.resume ? agent.forkFrom : undefined;
   const attachments = (handoff ? handoff.attachments : agent.attachments) || [];
   const context = messageContext(attachments);
-  const prompt = [instruction, !fork && priorConversation, context, text].filter(Boolean).join('\n\n');
+  const prompt = [instruction, !fork && agent.transferHistory && priorConversation, context, text].filter(Boolean).join('\n\n');
   const image = handoff ? handoff.image : agent.image;
   const photos = handoff ? handoff.photos : agent.photos;
   const goal = delegatedBy ? undefined : (agent.goal ?? (agent.sentGoal ? '' : undefined));
@@ -1525,7 +1538,7 @@ async function submit(agent, handoff) {
     if (event.type === 'stage') setRunStage(run, event.stage);
     if (event.type === 'resume' && event.id && !delegatedBy) {
       if (agent.resume !== event.id) agent.sessionCost = null;
-      agent.resume = event.id; agent.forkFrom = null; agent.transferHistory = false; saveRunWorkspace(workspace);
+      agent.resume = event.id; agent.resumeAuth = event.authMode; agent.forkFrom = null; agent.transferHistory = false; saveRunWorkspace(workspace);
     }
     if (event.type === 'checkpoint' && !delegatedBy) run.checkpoint = { threadId: event.threadId, lastTurnId: event.lastTurnId };
     if (event.type === 'limits') {
@@ -1599,7 +1612,7 @@ async function submit(agent, handoff) {
   };
   try {
     const chromeTab = attachedChrome(agent)?.id ?? '';
-    const response = await request('turn', { method: 'POST', raw: true, signal: stream.signal, body: { id: agent.id, turn, provider: agent.provider, project: agent.project, prompt, conversation, model: agent.model, effort: activeEffort(agent), mode, resume: delegatedBy ? '' : agent.resume, fork, fallbackHistory: fork ? priorConversation : undefined, options: { ...profile(agent), fastMode: fastModeOn(agent), chromeTab, workers: team }, image, photos, goal, resumeGoal } });
+    const response = await request('turn', { method: 'POST', raw: true, signal: stream.signal, body: { id: agent.id, turn, provider: agent.provider, project: agent.project, prompt, conversation, model: agent.model, effort: activeEffort(agent), mode, resume: delegatedBy ? '' : agent.resume, resumeAuth: agent.resumeAuth, fork, fallbackHistory: fork || (antigravityResume && !agent.transferHistory) ? priorConversation : undefined, options: { ...profile(agent), fastMode: fastModeOn(agent), chromeTab, workers: team }, image, photos, goal, resumeGoal } });
     if (run.stopRequested) stopTurn(agent);
     let buffer = '';
     for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
@@ -1640,7 +1653,7 @@ async function submit(agent, handoff) {
     }
   }
   const result = [...run.outputs.values()].map((item) => item.text).join('\n\n') || run.steps?.map((step) => step.step).join('\n') || run.problem || '';
-  return { status: run.completed ? 'completed' : run.cancelled || run.stopRequested ? 'cancelled' : 'failed', result: result.slice(0, 6000) };
+  return { status: run.completed ? 'completed' : run.cancelled || run.stopRequested ? 'cancelled' : 'failed', result: result.slice(0, 6000), cost: run.sessionCost?.amount };
 }
 
 function menuButton(glyph, label, action, { checked, disabled } = {}) {
@@ -2116,7 +2129,7 @@ function modelPopover(anchor, agent) {
       if (!models.length) groups.push(el('div', 'popover-empty', t(connectionStatus(provider, catalog?.status) || 'Modeller kontrol ediliyor…')));
       if (provider === 'opencode' && !models.length) groups.push(menuButton('settings', t('OpenCode ayarları'), openCodeDialog));
       if (provider === 'copilot' && !models.length) groups.push(menuButton('settings', t('Bağlantılar'), connectionsDialog));
-      if (info.api && !models.length) groups.push(menuButton('settings', t('API bağlantıları'), () => mediaSettingsDialog(provider)));
+      if (info.api && !models.length) groups.push(menuButton('settings', t(info.local ? 'Yerel model ayarları' : 'API bağlantıları'), info.local ? localModelsDialog : () => mediaSettingsDialog(provider)));
       if (['grok', 'kimi', 'muse'].includes(provider) && !models.length) groups.push(menuButton('settings', t('Bağlantılar'), connectionsDialog));
       for (const model of models) {
         const active = provider === agent.provider && model.id === agent.model;
@@ -2199,16 +2212,31 @@ function agentDialog(agent) {
     addProject.disabled = !!running;
     const confirm = el('button', 'button-primary', agent ? t('Kaydet') : t('Ajanı ekle'));
     const error = el('span', 'dialog-error');
+    const isolate = el('input');
+    isolate.type = 'checkbox';
+    const worktree = el('label', 'feature-toggle', isolate, t('Ayrı Git worktree içinde aç'));
+    const updateWorktree = () => { worktree.hidden = !!agent || providers[provider.value].api === true; };
+    provider.addEventListener('change', updateWorktree);
+    updateWorktree();
     form.append(field(t('Ajan adı'), name), field(t('Sağlayıcı'), provider), field(t('Çalışma klasörü'), project), error, el('div', 'dialog-actions', addProject, confirm));
+    form.insertBefore(worktree, error);
     body.append(form);
     name.focus();
-    form.onsubmit = (event) => {
+    form.onsubmit = async (event) => {
       event.preventDefault();
       if (!agent && agents.length >= maxPanels) { error.textContent = t('Bölünmüş görünümde en fazla 8 ajan açılabilir.'); return; }
       let target = agent;
       if (!target) {
-        target = freshAgent(provider.value, project.value || editorProject, name.value.trim());
-        target.projectOverride = !!project.value;
+        let assigned = project.value || editorProject;
+        if (!worktree.hidden && isolate.checked) {
+          confirm.disabled = true;
+          try { assigned = (await createWorktree(assigned, name.value.trim() || providers[provider.value].name)).id; }
+          catch (problem) { error.textContent = problem.message; return; }
+          finally { confirm.disabled = false; }
+          if (!form.isConnected) return;
+        }
+        target = freshAgent(provider.value, assigned, name.value.trim());
+        target.projectOverride = assigned !== editorProject;
         agents.push(target);
         viewMode = 'split';
       } else {
@@ -2524,7 +2552,9 @@ function mediaSettingsDialog(focusedService) {
     const notice = el('p', 'integration-status', t('Yükleniyor…'));
     notice.setAttribute('role', 'status');
     const services = Object.entries(providers).filter(([, info]) => info.api).map(([id, { name }]) => [id, name]);
-    const forms = [...services, ['higgsfield', 'Higgsfield'], ['elevenlabs', 'ElevenLabs']].map(([service, name]) => {
+    const cliServices = ['codex', 'claude', 'antigravity'];
+    const forms = [...cliServices.map((id) => [id, providers[id].name]), ...services, ['higgsfield', 'Higgsfield'], ['elevenlabs', 'ElevenLabs']].map(([service, name]) => {
+      const cli = cliServices.includes(service);
       const form = el('form', 'media-service');
       form.setAttribute('aria-label', name);
       const fields = el('fieldset', 'integration-fields');
@@ -2537,40 +2567,54 @@ function mediaSettingsDialog(focusedService) {
       key.required = true;
       const status = el('small');
       status.setAttribute('role', 'status');
+      const kind = el('select');
+      const connection = el('select', '', option('local', t('Mevcut CLI oturumu')), option('credential', t('Kayıtlı anahtar veya token')));
+      connection.onchange = () => void save({ enabled: connection.value === 'credential' });
       const error = el('p', 'dialog-error integration-status');
       error.setAttribute('role', 'alert');
-      const remove = button('secondary-button', '', t('Anahtarı kaldır'));
+      const remove = button('secondary-button', '', t(cli ? 'Anahtarı veya tokenı kaldır' : 'Anahtarı kaldır'));
       remove.hidden = true;
-      remove.onclick = () => save(null);
+      remove.onclick = () => save({ key: null });
       const submit = button('button-primary', '', t('Kaydet'));
       submit.type = 'submit';
-      form.onsubmit = (event) => { event.preventDefault(); void save(key.value); };
+      form.onsubmit = (event) => { event.preventDefault(); void save({ key: key.value, ...(cli && { kind: kind.value }) }); };
       fields.disabled = true;
       fields.append(el('div', 'media-service-heading', el('strong', '', name), status),
-        field(t('{service} API anahtarı', { service: name }), key), error, el('div', 'dialog-actions',
-          service === 'gemini' ? externalLink('https://aistudio.google.com/apikey', t('Google AI Studio’dan anahtar al')) : null, remove, submit));
+        ...(cli ? [field(t('Bağlantı yöntemi'), connection), field(t('Kimlik bilgisi türü'), kind)] : []),
+        field(t(cli ? 'Anahtar veya token' : '{service} API anahtarı', { service: name }), key), error, el('div', 'dialog-actions',
+          ['gemini', 'antigravity'].includes(service) ? externalLink('https://aistudio.google.com/apikey', t('Google AI Studio’dan anahtar al')) : null, remove, submit));
       form.append(fields);
       body.append(form);
 
+      let current;
       function render(info) {
-        const saved = info.services[service].hasKey;
-        status.textContent = t(saved ? 'Anahtar kayıtlı' : 'Anahtar eklenmedi');
-        key.placeholder = t(saved ? 'Değiştirmek için yeni anahtarı gir' : 'API anahtarını yapıştır');
+        current = info;
+        const details = info.services[service];
+        const saved = details.hasKey;
+        status.textContent = t(cli ? (details.enabled ? details.kinds[details.kind] : 'Mevcut CLI oturumu') : saved ? 'Anahtar kayıtlı' : 'Anahtar eklenmedi');
+        key.placeholder = t(cli ? 'Anahtarı veya tokenı yapıştır' : saved ? 'Değiştirmek için yeni anahtarı gir' : 'API anahtarını yapıştır');
+        if (cli) {
+          kind.replaceChildren(...Object.entries(details.kinds).map(([id, label]) => option(id, t(label))));
+          if (details.kind) kind.value = details.kind;
+          connection.value = details.enabled ? 'credential' : 'local';
+          connection.disabled = !saved;
+        }
         remove.hidden = !saved;
         fields.disabled = info.storage === 'unavailable';
       }
 
-      async function save(value) {
+      async function save(change) {
         fields.disabled = true;
         error.textContent = '';
         try {
-          const info = await request('media-settings', { method: 'PUT', body: { service, key: value } });
-          key.value = '';
+          const info = await request('media-settings', { method: 'PUT', body: { service, ...change } });
+          if (Object.hasOwn(change, 'key')) key.value = '';
           render(info);
-          if (providers[service]?.api) void refreshProviderCatalog(service).then(() => saveView());
+          if (cli) usageReports.delete(service);
+          if (cli || providers[service]?.api) void refreshProviderCatalog(service, true).then(() => saveView());
         } catch (problem) {
+          if (current) render(current);
           error.textContent = problem.message;
-          fields.disabled = false;
         }
       }
       return render;
@@ -2851,8 +2895,8 @@ function renderConnections() {
     const source = { aliases: t('Model takma adları'), cli: t('CLI kataloğu'), example: t('Örnek model listesi') }[catalog?.source];
     const label = el('div', '', el('strong', '', provider.name), el('small', '', [t(connectionStatus(id, status)), source].filter(Boolean).join(' · ')));
     if (provider.api) {
-      const edit = button('secondary-button', '', t('API anahtarı'));
-      edit.onclick = () => mediaSettingsDialog(id);
+      const edit = button('secondary-button', '', provider.local ? t('Yerel model ayarları') : t('API anahtarı'));
+      edit.onclick = provider.local ? localModelsDialog : () => mediaSettingsDialog(id);
       return el('div', 'connection-row', providerIcon(id), label, edit);
     }
     const copy = button('secondary-button', t('Kopyala: {command}', { command: provider.login }), t('Kopyala'));
@@ -2916,7 +2960,402 @@ function projectMenu() {
     const item = menuButton('folder', project.name, () => switchEditorProject(project), { checked: project.id === editorProject });
     if (detail.length) item.querySelector('.menu-fill').append(el('small', 'project-activity', detail.join(' · ')));
     return item;
-  }), menuButton('plus', t('Proje klasörü aç'), () => projectDialog())]);
+  }), menuButton('plus', t('Proje klasörü aç'), () => projectDialog()),
+  ...(fileActions ? [menuButton('code', t('VS Code’da aç'), () => openWorkspaceFile(editorProject, '', 'vscode'))] : []),
+  menuButton('split', t('Git worktree aç'), worktreeDialog),
+  menuButton('search', t('Sohbetlerde ara'), conversationSearchDialog),
+  menuButton('terminal', t('Test ve build'), () => taskDialog('commands')),
+  menuButton('file', t('Görev şablonları'), () => taskDialog('templates')),
+  menuButton('split', t('Model karşılaştır'), comparisonDialog),
+  menuButton('x', t('Projeyi sil'), deleteProjectDialog, { disabled: editorProject === 'demo' })]);
+}
+
+function deleteProjectDialog() {
+  const project = projectOf(editorProject);
+  if (!project || project.id === 'demo') return;
+  if ([...busy.values()].some((run) => run.project === project.id || run.workspace.id === project.id || run.team.some((worker) => worker.project === project.id))) {
+    return toast(t('Önce bu projede çalışan ajanları durdur.'));
+  }
+  if ([...tabs.values()].some((tab) => tab.project === project.id && isDirty(tab))) return toast(t('Önce projedeki dosya değişikliklerini kaydet veya kapat.'));
+  openDialog(t('Projeyi sil'), (body, close) => {
+    const cancel = button('secondary-button', '', t('Vazgeç'));
+    const confirm = button('button-primary', '', t('Projeyi sil'));
+    cancel.onclick = close;
+    confirm.onclick = async () => {
+      confirm.disabled = true;
+      try {
+        const fallback = projects.find((item) => item.id === 'demo');
+        if (!await switchEditorProject(fallback, true)) return;
+        await request(query('project', { project: project.id }), { method: 'DELETE' });
+        projects = projects.filter((item) => item.id !== project.id);
+        workspaceCache.delete(project.id);
+        commandResults.delete(project.id);
+        for (const [key, tab] of tabs) if (tab.project === project.id) tabs.delete(key);
+        for (const workspace of [currentWorkspace(), ...workspaceCache.values()]) {
+          for (const agent of workspace.agents) if (agent.project === project.id) {
+            agent.projectOverride = false;
+            setAgentProject(agent, workspace.id);
+          }
+        }
+        close();
+        renderAgents();
+        renderGlobal();
+        renderEditorChrome();
+        saveView(true);
+      } catch (error) { toast(error.message); }
+      finally { confirm.disabled = false; }
+    };
+    body.append(el('p', '', t('{project} ve Konsey sohbetleri kaldırılacak. Diskteki proje dosyaları korunacak.', { project: project.name })),
+      el('div', 'dialog-actions', cancel, confirm));
+  });
+}
+
+async function createWorktree(project, label) {
+  const { project: created } = await request(query('worktree', { project }), { method: 'POST', body: { label } });
+  projects.push(created);
+  return created;
+}
+
+function worktreeDialog() {
+  const project = editorProject;
+  openDialog(t('Git worktree aç'), (body, close) => {
+    const form = el('form', 'feature-form');
+    const name = el('input');
+    name.maxLength = 65;
+    name.required = true;
+    const create = el('button', 'button-primary', t('Oluştur'));
+    const error = el('div', 'dialog-error');
+    form.append(field(t('Görev adı'), name), el('p', '', t('Yeni Git dalı mevcut HEAD commitinden oluşturulur.')), error, create);
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      create.disabled = true;
+      try {
+        const worktree = await createWorktree(project, name.value);
+        close();
+        await switchEditorProject(worktree, true);
+      } catch (problem) { error.textContent = problem.message; }
+      finally { create.disabled = false; }
+    };
+    body.append(form);
+  });
+}
+
+function localModelsDialog() {
+  const body = openDialog(t('Yerel model ayarları'), () => {});
+  void request('local-models').then((settings) => {
+    const form = el('form', 'feature-form');
+    const inputs = Object.entries(settings).map(([id, value]) => {
+      const input = el('input');
+      input.type = 'url';
+      input.value = value;
+      form.append(field(providers[id].name, input));
+      return [id, input];
+    });
+    const save = el('button', 'button-primary', t('Kaydet'));
+    const error = el('div', 'dialog-error');
+    form.append(error, save);
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      save.disabled = true;
+      try {
+        await request('local-models', { method: 'PUT', body: Object.fromEntries(inputs.map(([id, input]) => [id, input.value.trim()])) });
+        if (body.isConnected) connectionsDialog();
+        await refreshCatalogs(true);
+      } catch (problem) { error.textContent = problem.message; }
+      finally { save.disabled = false; }
+    };
+    body.append(form);
+  }).catch((error) => { body.textContent = error.message; });
+}
+
+function conversationSearchDialog() {
+  const project = editorProject;
+  openDialog(t('Sohbetlerde ara'), (body, close) => {
+    const form = el('form', 'feature-form');
+    const input = el('input');
+    input.type = 'search';
+    input.maxLength = 200;
+    input.required = true;
+    const search = el('button', 'button-primary', t('Ara'));
+    const results = el('div', 'feature-results');
+    form.append(field(t('Aranan metin'), input), search, results);
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      search.disabled = true;
+      try {
+        if (!await saveView(true)) throw new Error(t('Çalışma görünümü kaydedilemedi'));
+        const data = await request(query('conversations/search', { project, q: input.value }));
+        results.replaceChildren(...data.results.map((result) => {
+          const open = button('secondary-button feature-result', '', el('strong', '', result.name), el('span', '', result.text));
+          open.onclick = async () => {
+            close();
+            if (result.team !== teamId && !await switchTeam(result.team)) return;
+            const agent = agentOf(result.agent);
+            if (!agent) return;
+            const branch = agent.branches?.find((item) => item.id === result.branch);
+            if (branch && branch.id !== activeBranch(agent) && !await changeBranch(agent, branch)) return;
+            if (result.job) {
+              viewMode = 'orchestrator';
+              orchestration.leaderId = selectedId = agent.id;
+              renderAgents();
+              renderGlobal();
+              renderWorkerMonitor();
+              saveView();
+              $('orchestration-monitor').querySelector(`[data-job="${CSS.escape(result.job)}"]`)?.scrollIntoView({ block: 'center' });
+            } else {
+              selectAgent(agent, true);
+              requestAnimationFrame(() => layouts.get(agent.id)?.bubbles.get(result.message)?.node.scrollIntoView({ block: 'center' }));
+            }
+          };
+          return open;
+        }));
+        if (!data.results.length) results.textContent = t('Sonuç bulunamadı.');
+      } catch (error) { results.textContent = error.message; }
+      finally { search.disabled = false; }
+    };
+    body.append(form);
+    queueMicrotask(() => input.focus());
+  });
+}
+
+function buildStatus(result) {
+  return t('Çıkış kodu {code} · {seconds} sn', { code: result.code ?? '—', seconds: (result.duration / 1000).toFixed(2) });
+}
+
+function renderBuildResult() {
+  const panel = $('diff-build');
+  const latest = [...(commandResults.get(editorProject) ?? [])].at(-1);
+  panel.hidden = !latest;
+  if (!latest) { panel.open = false; return; }
+  const [command, result] = latest;
+  panel.querySelector('summary').textContent = `${command} · ${buildStatus(result)}`;
+  panel.querySelector('pre').textContent = [result.stdout, result.stderr].filter(Boolean).join('\n\n');
+}
+
+async function taskDialog(kind, initialCommand = '') {
+  const project = editorProject;
+  const template = kind === 'templates';
+  const body = openDialog(t(template ? 'Görev şablonları' : 'Test ve build'), () => {});
+  try {
+    const settings = await request(query('tasks', { project }));
+    const list = el('select');
+    const name = el('input');
+    name.maxLength = 80;
+    const command = el('input');
+    command.maxLength = 2000;
+    const prompt = el('textarea');
+    prompt.maxLength = 12000;
+    prompt.rows = 5;
+    const roleInputs = agents.map((agent) => {
+      const input = el('input');
+      input.type = 'checkbox';
+      return { input, name: agent.name, provider: agent.provider };
+    });
+    const roles = el('div', 'feature-roles');
+    let retainedRoles = [];
+    const error = el('div', 'dialog-error');
+    const output = el('pre', 'feature-output');
+    const diff = button('secondary-button', '', t('Diff ile aç'));
+    diff.hidden = true;
+    diff.onclick = () => {
+      if (editorProject !== project) return;
+      const result = results.get(command.value.trim());
+      if (!result) return;
+      $('dialog').close();
+      editorVisible = true;
+      renderGlobal();
+      inspector.select('diff');
+      const panel = $('diff-build');
+      panel.querySelector('summary').textContent = `${command.value.trim()} · ${buildStatus(result)}`;
+      panel.querySelector('pre').textContent = [result.stdout, result.stderr].filter(Boolean).join('\n\n');
+      panel.open = true;
+    };
+    const save = button('secondary-button', '', t('Kaydet'));
+    const remove = button('secondary-button', '', t('Sil'));
+    const action = button('button-primary', '', t(template ? 'Şablonu uygula' : 'Komutu çalıştır'));
+    const results = commandResults.get(project) ?? new Map();
+    commandResults.set(project, results);
+    const showResult = () => {
+      const result = results.get(command.value.trim());
+      output.hidden = !result;
+      diff.hidden = !result || template;
+      if (result) output.textContent = [buildStatus(result), result.stdout, result.stderr].filter(Boolean).join('\n\n');
+    };
+    const load = (entry) => {
+      name.value = entry?.name ?? '';
+      command.value = entry?.command ?? '';
+      prompt.value = entry?.prompt ?? '';
+      const remaining = [...(entry?.roles ?? [])];
+      for (const role of roleInputs) {
+        const index = remaining.findIndex((item) => item.name === role.name && item.provider === role.provider);
+        role.input.checked = index !== -1;
+        if (index !== -1) remaining.splice(index, 1);
+      }
+      retainedRoles = remaining.map((item) => {
+        const input = el('input');
+        input.type = 'checkbox';
+        input.checked = true;
+        return { ...item, input };
+      });
+      roles.replaceChildren(...[...roleInputs, ...retainedRoles].map((role) => el('label', '', role.input, role.name)));
+      if (!template) showResult();
+    };
+    const labels = (selectedIndex = '') => {
+      list.replaceChildren(option('', t('Yeni kayıt')), ...settings[kind].map((entry, index) => option(String(index), entry.name)));
+      list.value = selectedIndex;
+      load(settings[kind][selectedIndex]);
+      remove.disabled = selectedIndex === '';
+    };
+    const update = async (entries, next) => {
+      error.textContent = '';
+      save.disabled = remove.disabled = true;
+      try {
+        const value = await request(query('tasks', { project }), { method: 'PUT', body: { ...settings, [kind]: entries } });
+        Object.assign(settings, value);
+        labels(next);
+      } catch (problem) { error.textContent = problem.message; }
+      finally { save.disabled = false; remove.disabled = list.value === ''; }
+    };
+    list.onchange = () => { load(settings[kind][list.value]); remove.disabled = list.value === ''; };
+    command.oninput = showResult;
+    const getRoles = () => [...roleInputs, ...retainedRoles].filter((role) => role.input.checked).map(({ name, provider }) => ({ name, provider }));
+    save.onclick = () => {
+      const entry = { name: name.value.trim(), command: command.value.trim(), ...(template && { prompt: prompt.value.trim(), roles: getRoles() }) };
+      const entries = [...settings[kind]];
+      const index = list.value === '' ? entries.length : Number(list.value);
+      entries[index] = entry;
+      void update(entries, String(index));
+    };
+    remove.onclick = () => void update(settings[kind].filter((_, index) => String(index) !== list.value), '');
+    action.onclick = async () => {
+      error.textContent = '';
+      if (template) {
+        const members = getRoles();
+        if (!prompt.value.trim()) { error.textContent = t('Görev metnini gir.'); return; }
+        if (agents.length + members.length > maxPanels) { error.textContent = t('Bu takımda şablon için yeterli ajan yeri yok.'); return; }
+        const additions = members.map((role) => freshAgent(role.provider, project, role.name));
+        agents.push(...additions);
+        const target = additions[0] ?? selected() ?? freshAgent('codex', project);
+        if (!agents.includes(target)) agents.push(target);
+        if (additions.length > 1 && !busy.size) {
+          viewMode = 'orchestrator';
+          orchestration = { leaderId: target.id, workerIds: additions.slice(1).map((agent) => agent.id), jobs: [] };
+        }
+        $('dialog').close();
+        renderAgents();
+        selectAgent(target);
+        setDraft(target, [target.draft.trim(), prompt.value.trim()].filter(Boolean).join('\n\n'));
+        saveView(true);
+        if (command.value.trim()) {
+          toast(t('Şablon uygulandı. Test komutu çalıştırılmaya hazır.'));
+          void taskDialog('commands', command.value.trim());
+        }
+        return;
+      }
+      const text = command.value.trim();
+      if (!text) return;
+      action.disabled = true;
+      output.hidden = false;
+      output.textContent = t('Komut çalışıyor…');
+      try {
+        const result = await request(query('tasks/run', { project }), { method: 'POST', body: { command: text } });
+        results.delete(text);
+        results.set(text, result);
+        showResult();
+        renderBuildResult();
+        refreshTree();
+        checkEditorChanges();
+      } catch (problem) { error.textContent = problem.message; showResult(); }
+      finally { action.disabled = false; }
+    };
+    labels();
+    command.value = initialCommand;
+    showResult();
+    body.append(field(t('Kayıtlı öğe'), list), field(t('Ad'), name));
+    if (template) {
+      const examples = [
+        ['Hata düzelt', 'Hatayı yeniden üret, kök nedenini bul, düzelt ve sonucu ilgili testle doğrula.'],
+        ['PR incele', 'Değişiklikleri incele ve bulguları önem sırasına göre dosya ve satır bilgisiyle yaz.'],
+      ];
+      const starters = examples.map(([label, text]) => {
+        const starter = button('secondary-button', '', t(label));
+        starter.onclick = () => {
+          labels();
+          name.value = t(label);
+          prompt.value = t(text);
+        };
+        return starter;
+      });
+      body.append(el('div', 'feature-roles', ...starters), field(t('Görev metni'), prompt), el('div', 'field', el('span', '', t('Ajan rolleri')), roles));
+    }
+    body.append(field(t('Komut'), command), error, el('div', 'dialog-actions', remove, save, diff, action), output);
+  } catch (error) { body.textContent = error.message; }
+}
+
+function comparisonDialog() {
+  const project = editorProject;
+  openDialog(t('Model karşılaştır'), (body, close) => {
+    const models = Object.keys(providers).flatMap((provider) => (providerCatalog(provider, project)?.models ?? []).map((model) => ({ provider, ...model })));
+    const choices = el('select', '', ...models.map((model, index) => option(String(index), `${providers[model.provider].name} · ${model.name}`)));
+    choices.multiple = true;
+    choices.size = Math.min(8, Math.max(3, models.length));
+    const prompt = el('textarea');
+    prompt.rows = 4;
+    prompt.maxLength = 60000;
+    const code = el('input');
+    code.type = 'checkbox';
+    const compare = button('button-primary', '', t('Karşılaştır'));
+    const error = el('div', 'dialog-error');
+    const grid = el('div', 'comparison-grid');
+    const statuses = { completed: 'Tamamlandı', failed: 'Başarısız', cancelled: 'Durduruldu' };
+    const render = () => grid.replaceChildren(...comparison.filter((item) => item.project === project).map((item) => {
+      const open = item.worktree && projectOf(item.worktree) ? button('secondary-button', '', t('Worktree’yi aç')) : null;
+      if (open) open.onclick = () => { close(); void switchEditorProject(projectOf(item.worktree)); };
+      const status = item.status === 'running' ? t('Çalışıyor…') :
+        [t(statuses[item.status]), `${(item.duration / 1000).toFixed(2)} s`, item.cost != null && `USD ${item.cost}`].filter(Boolean).join(' · ');
+      return el('section', 'comparison-result', el('strong', '', item.name), el('small', '', status), el('pre', 'feature-output', item.result ?? ''), open);
+    }));
+    compare.onclick = async () => {
+      const picked = [...choices.selectedOptions].map((entry) => models[Number(entry.value)]);
+      if (comparison.some((item) => item.status === 'running')) { error.textContent = t('Model karşılaştırması devam ediyor.'); return; }
+      if (picked.length < 2 || picked.length + agents.length > maxPanels || !prompt.value.trim() || switchingProject) {
+        error.textContent = t('En az iki model ve bir görev metni seç. Takımda yeterli boş panel olmalı.');
+        return;
+      }
+      const text = prompt.value.trim();
+      const isolated = code.checked;
+      compare.disabled = true;
+      const entries = [];
+      try {
+        for (const model of picked) {
+          const working = isolated && !providers[model.provider].api ? await createWorktree(project, `${model.name} · ${t('Karşılaştırma')}`) : projectOf(project);
+          const agent = freshAgent(model.provider, working.id, model.name.slice(0, 45));
+          Object.assign(agent, { projectOverride: working.id !== project, model: model.id, modelName: model.name, effort: model.defaultEffort ?? '' });
+          entries.push(agent);
+        }
+      } catch (problem) { error.textContent = problem.message; compare.disabled = false; return; }
+      agents.push(...entries);
+      viewMode = 'split';
+      close();
+      renderAgents();
+      renderGlobal();
+      selectAgent(entries[0]);
+      const workspace = currentWorkspace();
+      comparison = entries.map((agent) => ({ project, name: agent.name, worktree: agent.projectOverride ? agent.project : '', status: 'running' }));
+      await Promise.all(entries.map(async (agent, index) => {
+        const item = comparison[index];
+        const started = performance.now();
+        try { Object.assign(item, await submit(agent, { text, workspace, mode: isolated ? 'code' : 'plan' }) ?? { status: 'failed' }); }
+        catch (problem) { Object.assign(item, { status: 'failed', result: problem.message }); }
+        item.duration = performance.now() - started;
+      }));
+      if (editorProject === project && !$('dialog').open) comparisonDialog();
+      else toast(t('Karşılaştırma tamamlandı.'));
+    };
+    render();
+    body.append(field(t('Modeller'), choices), field(t('Görev metni'), prompt),
+      el('label', 'feature-toggle', code, t('Kod ajanlarına ayrı Git worktree aç')), error, compare, grid);
+  });
 }
 
 async function transitionWorkspace(change, keepRunning = false) {
@@ -2938,8 +3377,9 @@ async function transitionWorkspace(change, keepRunning = false) {
     $('orchestration-monitor').replaceChildren();
     syncAgentProjects();
     renderAgents();
-    if (!await saveView(true)) toast(t('Çalışma görünümü kaydedilemedi'));
+    if (!await saveView(true)) throw new Error(t('Çalışma görünümü kaydedilemedi'));
     void refreshOpenCodeCatalog(editorProject);
+    return true;
   } catch (error) {
     toast(error.message);
   } finally {
@@ -3009,9 +3449,10 @@ function renderTeams() {
   $('team-folders').inert = switchingProject;
 }
 
-function switchTeam(next, { create, remove } = {}) {
+async function switchTeam(next, { create, remove } = {}) {
   if (next === teamId || (!create && !teamList.some((item) => item.id === next))) return;
-  return transitionWorkspace(async () => {
+  const project = editorProject;
+  const switched = await transitionWorkspace(async () => {
     const stored = teamCache.get(next) ?? readWorkspace(create ? null : (await request(query('team', { project: editorProject, team: next }))).team, editorProject);
     teamCache.set(teamId, { agents, selectedId, viewMode, orchestration, messageQueues });
     if (create) teamList.push(create);
@@ -3022,6 +3463,11 @@ function switchTeam(next, { create, remove } = {}) {
     teamId = next;
     ({ agents, selectedId, viewMode, orchestration, messageQueues } = stored);
   });
+  if (switched && remove) {
+    try { await request(query('team', { project, team: remove }), { method: 'DELETE' }); }
+    catch (error) { toast(error.message); }
+  }
+  return switched;
 }
 
 function teamMenu() {
@@ -3041,13 +3487,18 @@ function teamDialog(team) {
     name.required = true;
     name.value = team ? teamName(team) : '';
     const apply = el('button', 'button-primary', t(team ? 'Kaydet' : 'Ekibi oluştur'));
-    const remove = team && teamList.length > 1 ? button('secondary-button', '', t('Ekibi sil')) : null;
+    const remove = team ? button('secondary-button', '', t('Ekibi sil')) : null;
     if (remove) remove.onclick = () => {
       openDialog(t('Ekibi sil'), (dialogBody, dismiss) => {
         const cancel = button('secondary-button', '', t('Vazgeç'));
         cancel.onclick = () => { dismiss(); teamDialog(team); };
         const confirm = button('button-primary', '', t('Ekibi sil'));
-        confirm.onclick = () => { dismiss(); void switchTeam(teamList.find((item) => item.id !== team.id).id, { remove: team.id }); };
+        confirm.onclick = () => {
+          dismiss();
+          const fallback = teamList.find((item) => item.id !== team.id);
+          const create = fallback ? undefined : { id: crypto.randomUUID(), name: '', collapsed: false };
+          void switchTeam((fallback ?? create).id, { remove: team.id, create });
+        };
         dialogBody.append(el('p', '', t('{team} ekibi ve sohbetleri silinecek.', { team: teamName(team) })), el('div', 'dialog-actions', cancel, confirm));
       });
     };
@@ -3090,18 +3541,40 @@ async function refreshTree() {
   } catch (error) { if (editorProject === project) $('file-tree').replaceChildren(el('div', 'tree-empty', error.message)); }
 }
 
+async function openWorkspaceFile(project, file, action = 'open') {
+  try { await request('file/open', { method: 'POST', body: { project, file, action } }); }
+  catch (error) { toast(error.message); }
+}
+
+function visualizationLink(path, name, projectId) {
+  const content = [icon('monitor'), el('span', '', name)];
+  if (!fileActions) return el('span', 'visualization-link', ...content);
+  const link = button('visualization-link', t('Görselleştirmeyi aç · {name}', { name }), ...content, icon('corner'));
+  link.onclick = () => {
+    const file = path.replaceAll('\\', '/');
+    if (/^(?:[A-Za-z]:\/|\/)/.test(file)) {
+      const compare = (value) => platform === 'win32' ? value.toLowerCase() : value;
+      for (const project of [projectOf(projectId), ...projects].filter(Boolean)) {
+        const root = `${project.root.replaceAll('\\', '/').replace(/\/+$/, '')}/`;
+        if (compare(file).startsWith(compare(root))) return openWorkspaceFile(project.id, file.slice(root.length));
+      }
+      toast(t('Görselleştirmeyi açmak için dosyanın proje klasörünü ekle.'));
+      return;
+    }
+    return openWorkspaceFile(projectId, file.replace(/^\.\//, ''));
+  };
+  return link;
+}
+
 function bindFileMenu(row, project, file) {
   if (!fileActions) return;
   row.oncontextmenu = (event) => {
     event.preventDefault();
     const point = event.button === 2 ? { x: event.clientX, y: event.clientY } : undefined;
-    const open = async (action) => {
-      try { await request('file/open', { method: 'POST', body: { project, file, action } }); }
-      catch (error) { toast(error.message); }
-    };
     openPopover(row, () => [
-      menuButton('corner', t('Varsayılan uygulamayla aç'), () => open('open')),
-      menuButton('folder', t(platform === 'linux' ? 'Dosya yöneticisinde göster' : 'Dosya Gezgini’nde aç'), () => open('reveal')),
+      menuButton('corner', t('Varsayılan uygulamayla aç'), () => openWorkspaceFile(project, file)),
+      menuButton('code', t('VS Code’da aç'), () => openWorkspaceFile(project, file, 'vscode')),
+      menuButton('folder', t(platform === 'linux' ? 'Dosya yöneticisinde göster' : 'Dosya Gezgini’nde aç'), () => openWorkspaceFile(project, file, 'reveal')),
     ], 'file-menu', true, point);
   };
 }
@@ -3364,6 +3837,10 @@ function bindApp() {
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && popAnchor) closePopover(true);
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); saveFile(); }
+    if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'f' && !$('dialog').open) {
+      event.preventDefault();
+      void conversationSearchDialog();
+    }
   });
   window.addEventListener('resize', positionPopover);
   window.addEventListener('focus', checkEditorChanges);

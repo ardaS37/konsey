@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import http from 'node:http';
@@ -9,11 +9,12 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { collect } from './lib/process.mjs';
-import { changes, fileDiff } from './lib/diff.mjs';
+import { changes, fileDiff, git } from './lib/diff.mjs';
 import { createAgentTools } from './lib/agent-tools.mjs';
 import { apiProviders } from './lib/api-providers.mjs';
 import { importSkill, parseMcp } from './lib/integrations.mjs';
 import { mediaSettings } from './lib/media-settings.mjs';
+import { agentAuth, agentAuthKinds } from './lib/agent-auth.mjs';
 import { researchIntegrations } from './lib/research-integrations.mjs';
 import { validatedAnswers } from './lib/questions.mjs';
 import { openCodeSettings } from './lib/opencode-settings.mjs';
@@ -125,6 +126,10 @@ export async function startServer({
   const state = await openState(dataDir, exampleDir);
   const openCode = openCodeSettings(dataDir, secretStorage, temporarySecrets);
   const media = mediaSettings(dataDir, secretStorage, temporarySecrets);
+  const nativeAuth = agentAuth(dataDir, media);
+  const providerLaunch = async (provider) => provider === 'opencode' ? openCode.launch()
+    : Object.hasOwn(apiProviders, provider) && apiProviders[provider].local ? { endpoint: state.localEndpoints()[provider] }
+    : Object.hasOwn(apiProviders, provider) ? { apiKey: await media.key(provider) } : nativeAuth(provider);
   const research = researchIntegrations(dataDir);
   const researchSummary = (settings) => ({ ...settings, canOpenObsidian: !!openObsidian });
   const token = randomBytes(32).toString('hex');
@@ -132,6 +137,8 @@ export async function startServer({
   const catalogCache = new Map();
   const usageReports = new Map();
   const usageReads = new Map();
+  const usageKey = (provider, launch) => launch?.credential
+    ? `${provider}:${launch.credential.kind}:${createHash('sha256').update(launch.credential.key).digest('hex')}` : provider;
   const saving = new Set();
   const mcp = new Map();
   let host, origin;
@@ -236,6 +243,83 @@ export async function startServer({
         const root = body.browse ? await folderPicker(locale) : body.root;
         return json(response, { project: root ? await state.add(root) : null });
       }
+      if (route === '/api/project' && method === 'DELETE') {
+        const id = query.get('project');
+        if ([...active.values()].some((run) => run.project === id)) throw failure('Stop the running agents before removing this project.', 409);
+        await state.remove(id);
+        return json(response, { ok: true });
+      }
+      if (route === '/api/team' && method === 'DELETE') {
+        await state.removeTeam(query.get('project'), query.get('team'));
+        return json(response, { ok: true });
+      }
+      if (route === '/api/conversations/search' && method === 'GET') {
+        return json(response, await state.searchConversations(query.get('project'), query.get('q') ?? ''));
+      }
+      if (route === '/api/local-models' && ['GET', 'PUT'].includes(method)) {
+        const local = Object.entries(apiProviders).filter(([, provider]) => provider.local);
+        if (method === 'PUT') {
+          const body = await parseBody(request);
+          const value = {};
+          for (const [id, provider] of local) {
+            let endpoint;
+            try { endpoint = new URL(body[id] || provider.url); } catch { throw failure('Enter a valid local API URL.'); }
+            if (!['http:', 'https:'].includes(endpoint.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname) ||
+                endpoint.username || endpoint.password || endpoint.search || endpoint.hash) throw failure('Use a loopback URL without credentials, a query, or a fragment.');
+            value[id] = endpoint.href.replace(/\/+$/, '');
+          }
+          await state.setLocalEndpoints(value);
+          catalogCache.clear();
+        }
+        return json(response, Object.fromEntries(local.map(([id, provider]) => [id, state.localEndpoints()[id] || provider.url])));
+      }
+      if (route === '/api/worktree' && method === 'POST') {
+        const { label } = await parseBody(request);
+        const project = state.project(query.get('project'));
+        const name = typeof label === 'string' ? label.trim().slice(0, 65) : '';
+        if (!name) throw failure('Enter a worktree name.');
+        const key = randomUUID();
+        const branch = `konsey/${key}`;
+        const parent = path.resolve(dataDir, 'worktrees');
+        const root = path.join(parent, key);
+        await mkdir(parent, { recursive: true });
+        const result = await git(project.root, ['worktree', 'add', '--no-checkout', '-b', branch, root, 'HEAD'], 120_000);
+        if (result.code !== 0) throw failure(result.stderr.trim() || 'Could not create the Git worktree.');
+        const tree = await git(root, ['ls-tree', 'HEAD']);
+        const checkout = tree.code === 0 && tree.stdout ? await git(root, ['restore', '--source=HEAD', '--staged', '--worktree', '--', '.'], 120_000) : tree;
+        if (checkout.code !== 0) {
+          const removed = await git(project.root, ['worktree', 'remove', '--force', root]);
+          if (removed.code === 0) await git(project.root, ['branch', '-D', branch]);
+          throw failure(checkout.stderr.trim() || 'Could not check out the Git worktree.');
+        }
+        return json(response, { project: await state.add(root, { name, branch, parentProject: project.id }) });
+      }
+      if (route === '/api/tasks' && ['GET', 'PUT'].includes(method)) {
+        const id = query.get('project');
+        if (method === 'PUT') {
+          const { commands, templates } = await parseBody(request);
+          const validText = (value, max) => typeof value === 'string' && value.trim() && value.length <= max;
+          if (!Array.isArray(commands) || commands.length > 30 || !commands.every((item) => item && validText(item.name, 80) && validText(item.command, 2000)) ||
+              !Array.isArray(templates) || templates.length > 30 || !templates.every((item) => item && validText(item.name, 80) && validText(item.prompt, 12000) &&
+                typeof item.command === 'string' && item.command.length <= 2000 && Array.isArray(item.roles) && item.roles.length <= 8 &&
+                item.roles.every((role) => role && validText(role.name, 45) && Object.hasOwn(providers, role.provider)))) throw failure('Invalid task settings.');
+          await state.setTasks(id, { commands, templates });
+        }
+        return json(response, state.tasks(id));
+      }
+      if (route === '/api/tasks/run' && method === 'POST') {
+        const project = state.project(query.get('project'));
+        const { command } = await parseBody(request);
+        if (typeof command !== 'string' || !command.trim() || command.length > 2000 || command.includes('\0')) throw failure('Enter a valid command.');
+        const started = Date.now();
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        response.once('close', abort);
+        try {
+          const result = await collect(spawn(command, { cwd: project.root, shell: true, windowsHide: true }), { signal: controller.signal, timeout: 300_000 });
+          return json(response, { ...result, duration: Date.now() - started });
+        } finally { response.off('close', abort); }
+      }
       if (route === '/api/tree' && method === 'GET') {
         return json(response, await listFiles(state.project(query.get('project')), query.get('directory') || ''));
       }
@@ -252,7 +336,8 @@ export async function startServer({
         if (request.headers.origin !== origin) throw failure('Bu yerel adres kullanılamıyor.', 403);
         const input = await parseBody(request, 10_000);
         const settings = await media.save(input);
-        if (Object.hasOwn(apiProviders, input.service)) catalogCache.delete(input.service);
+        if (Object.hasOwn(apiProviders, input.service) || Object.hasOwn(agentAuthKinds, input.service)) catalogCache.delete(input.service);
+        for (const key of usageReports.keys()) if (key === input.service || key.startsWith(`${input.service}:`)) usageReports.delete(key);
         return json(response, settings);
       }
       if (route === '/api/research' && method === 'GET') return json(response, researchSummary(await research.get()));
@@ -319,7 +404,7 @@ export async function startServer({
       if (route === '/api/file/open' && method === 'POST' && openProjectItem) {
         if (request.headers.origin !== origin) throw failure('Bu yerel adres kullanılamıyor.', 403);
         const { project, file, action } = await parseBody(request);
-        if (!['open', 'reveal'].includes(action) || typeof file !== 'string' || !file) throw failure('Geçersiz dosya işlemi.');
+        if (!['open', 'reveal', 'vscode'].includes(action) || typeof file !== 'string' || (!file && action !== 'vscode')) throw failure('Geçersiz dosya işlemi.');
         const target = await projectPath(state.project(project), file);
         const error = await openProjectItem(target, action);
         if (error) throw failure(error);
@@ -351,8 +436,7 @@ export async function startServer({
         }
         const cacheKey = provider === 'opencode' ? `opencode:${project.id}` : provider;
         if (!catalogCache.has(cacheKey) || query.get('refresh') === '1') {
-          const load = async () => catalog(provider, project.root, provider === 'opencode' ? await openCode.launch()
-            : Object.hasOwn(apiProviders, provider) ? { apiKey: await media.key(provider) } : undefined);
+          const load = async () => catalog(provider, project.root, await providerLaunch(provider));
           catalogCache.set(cacheKey, load().catch((error) => { catalogCache.delete(cacheKey); throw error; }));
         }
         return json(response, await catalogCache.get(cacheKey));
@@ -360,20 +444,23 @@ export async function startServer({
       if (route === '/api/usage' && method === 'GET') {
         const provider = query.get('provider');
         if (!Object.hasOwn(providers, provider)) throw failure('Geçersiz sağlayıcı.');
-        const cached = usageReports.get(provider);
+        const launch = await nativeAuth(provider);
+        const key = usageKey(provider, launch);
+        const cached = usageReports.get(key);
         if (cached && query.get('refresh') !== '1' && Date.now() - cached.updatedAt < 60_000) return json(response, cached);
-        if (!usageReads.has(provider)) usageReads.set(provider, usage(provider, state.project('demo').root)
-          .then((windows) => rememberUsage(provider, windows))
-          .catch(() => usageReports.get(provider) ?? { windows: [] })
-          .finally(() => usageReads.delete(provider)));
-        return json(response, await usageReads.get(provider));
+        if (!usageReads.has(key)) usageReads.set(key, usage(provider, state.project('demo').root, launch)
+          .then((windows) => rememberUsage(key, windows))
+          .catch(() => usageReports.get(key) ?? { windows: [] })
+          .finally(() => usageReads.delete(key)));
+        return json(response, await usageReads.get(key));
       }
       if (route === '/api/context/claude' && method === 'GET') {
         const session = query.get('session');
         const model = query.get('model') ?? '';
         if (!session || !/^[\w.-]{1,200}$/.test(session) || model.length > 300) throw failure('Geçersiz ajan ayarı veya mesaj.');
         const cwd = state.project(query.get('project')).root;
-        return json(response, { context: await claudeContext(cwd, session, model).catch(() => null) });
+        const launch = await nativeAuth('claude');
+        return json(response, { context: await claudeContext(cwd, session, model, launch).catch(() => null) });
       }
       if (route === '/api/turn/cancel' && method === 'POST') {
         const { id } = await parseBody(request);
@@ -398,7 +485,7 @@ export async function startServer({
         return json(response, { ok: true });
       }
       if (route === '/api/turn' && method === 'POST') {
-        const { id, turn, provider, project, prompt, conversation, model, effort, mode, resume, options, image, photos, goal, resumeGoal, fork, fallbackHistory } = await parseBody(request);
+        const { id, turn, provider, project, prompt, conversation, model, effort, mode, resume, resumeAuth, options, image, photos, goal, resumeGoal, fork, fallbackHistory } = await parseBody(request);
         const effortPattern = provider === 'opencode' ? /^[a-z0-9_-]{0,50}$/i : /^(|none|minimal|low|medium|high|xhigh|max)$/;
         const validEffort = typeof effort === 'string' && (effortPattern.test(effort) || (provider === 'muse' && effort === 'ultra'));
         if (!/^[\w-]{1,100}$/.test(id) || !Object.hasOwn(providers, provider) || typeof prompt !== 'string' || !prompt.trim() || prompt.length > 110_000 ||
@@ -411,8 +498,8 @@ export async function startServer({
           conversation.some((entry) => !entry || !['user', 'assistant'].includes(entry.role) || typeof entry.content !== 'string' || entry.content.length > 2800))) {
           throw failure('Geçersiz ajan ayarı veya mesaj.');
         }
-        if (fork && (provider !== 'codex' || resume || ![fork.threadId, fork.lastTurnId].every((value) => typeof value === 'string' && /^[\w.-]{1,200}$/.test(value)) ||
-          (fallbackHistory !== undefined && (typeof fallbackHistory !== 'string' || fallbackHistory.length > 16_000)))) throw failure('Geçersiz sohbet dalı.');
+        if (fork && (provider !== 'codex' || resume || ![fork.threadId, fork.lastTurnId].every((value) => typeof value === 'string' && /^[\w.-]{1,200}$/.test(value)))) throw failure('Geçersiz sohbet dalı.');
+        if (fallbackHistory !== undefined && (typeof fallbackHistory !== 'string' || fallbackHistory.length > 16_000)) throw failure('Geçersiz sohbet dalı.');
         const permissions = ['ask', 'auto', 'full'].includes(options?.permissions) ? options.permissions : 'ask';
         const team = [];
         const workerIds = new Set([id]);
@@ -433,7 +520,13 @@ export async function startServer({
           externalMcp: state.mcp(project, provider),
         };
         const cwd = state.project(project).root;
-        const launch = provider === 'opencode' ? await openCode.launch() : api ? { apiKey: await media.key(provider) } : undefined;
+        const launch = await providerLaunch(provider);
+        state.project(project);
+        const authMode = provider === 'antigravity' ? (launch?.credential ? 'apiKey' : 'local') : undefined;
+        const changedAuth = authMode && resume && (resumeAuth ?? 'local') !== authMode;
+        const turnUsage = usageKey(provider, launch);
+        const secret = launch?.credential?.key;
+        const publishValue = secret ? (_key, value) => typeof value === 'string' ? value.replaceAll(secret, '••••') : value : undefined;
         if (active.has(id)) throw failure('Bu ajan zaten çalışıyor.', 409);
         if (active.size >= 12) throw failure('Aynı anda en fazla 12 ajan çalışabilir.', 409);
         const controller = new AbortController();
@@ -445,15 +538,16 @@ export async function startServer({
           entry.steer = null;
           for (const reply of approvals.values()) reply(false);
         };
-        const entry = { turn, abort, approvals, done, steer: null };
+        const entry = { turn, project, abort, approvals, done, steer: null };
         active.set(id, entry);
         response.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' });
         response.flushHeaders();
         response.on('close', abort);
         const ping = setInterval(() => { if (!response.destroyed) response.write('\n'); }, 15_000);
         const emit = (type, payload) => {
-          const data = type === 'limits' ? rememberUsage(provider, payload.windows, true) : payload;
-          if (!response.destroyed) response.write(`${JSON.stringify({ type, ...data })}\n`);
+          const data = type === 'limits' ? rememberUsage(turnUsage, payload.windows, true)
+            : type === 'resume' && authMode ? { ...payload, authMode } : payload;
+          if (!response.destroyed) response.write(`${JSON.stringify({ type, ...data }, publishValue)}\n`);
         };
         const setSteer = (handler) => {
           entry.steer = handler && !controller.signal.aborted ? handler : null;
@@ -484,7 +578,8 @@ export async function startServer({
           permissionPrompt: provider === 'claude', approveClaudeTools: mode === 'code' && permissions !== 'full' });
         if (endpoint) mcp.set(mcpRoute, endpoint);
         try {
-          const status = await runner({ cwd, provider, prompt, conversation: api ? conversation?.map(({ role, content }) => ({ role, content })) : undefined, model, effort, mode, resume, fork, fallbackHistory, emit, ask, setSteer, signal: controller.signal, settings, image, photos, goal, resumeGoal: resumeGoal === true, locale, mcpUrl: endpoint ? `${origin}${mcpRoute}` : '', launch });
+          const turnPrompt = changedAuth && fallbackHistory ? `${fallbackHistory}\n\n${prompt}` : prompt;
+          const status = await runner({ cwd, provider, prompt: turnPrompt, conversation: api ? conversation?.map(({ role, content }) => ({ role, content })) : undefined, model, effort, mode, resume: changedAuth ? '' : resume, fork, fallbackHistory, emit, ask, setSteer, signal: controller.signal, settings, image, photos, goal, resumeGoal: resumeGoal === true, locale, mcpUrl: endpoint ? `${origin}${mcpRoute}` : '', launch });
           emit('done', { status });
         } catch (error) {
           emit('error', { message: translate(locale, error.message) });

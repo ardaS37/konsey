@@ -17,6 +17,18 @@
   --editor-width: 46%;
   --mono: 'Cascadia Code', 'Cascadia Mono', Consolas, monospace;
 }
+.feature-form, .feature-results { display: grid; gap: 10px; }
+.feature-toggle, .feature-roles label { display: flex; align-items: center; gap: 7px; }
+.feature-roles { display: flex; gap: 8px 14px; flex-wrap: wrap; }
+.feature-result { min-height: 42px; height: auto; display: grid; justify-content: start; text-align: left; white-space: normal; overflow-wrap: anywhere; padding-block: 6px; }
+.feature-output { max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px; margin: 0; color: var(--text); background: var(--theme-deep); border: 1px solid var(--line); }
+.diff-build { flex: none; min-width: 0; background: var(--surface); border-top: 1px solid var(--line); }
+.diff-build summary { cursor: pointer; padding: 7px 10px; overflow-wrap: anywhere; }
+.diff-build pre { max-height: min(180px, 30vh); }
+.comparison-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); gap: 10px; }
+.comparison-grid:empty { display: none; }
+.comparison-result { display: grid; align-content: start; gap: 5px; min-width: 0; }
+.comparison-result small { color: var(--muted); }
 *, *::before, *::after { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body { overflow: hidden; }
@@ -330,6 +342,9 @@ svg.icon { width: 16px; height: 16px; flex: none; vertical-align: middle; }
 .message-markdown blockquote { margin: .65em 0; padding: .15em 0 .15em .85em; border-inline-start: 2px solid var(--line); color: var(--sub); }
 .message-markdown blockquote > :last-child { margin-bottom: 0; }
 .message-markdown a { color: var(--accent); text-underline-offset: 2px; }
+.visualization-link { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; padding: 4px 7px; color: var(--theme-text); background: var(--theme-raised); border: 1px solid var(--theme-rule); border-radius: 4px; text-align: left; vertical-align: middle; }
+.visualization-link .icon { width: 14px; height: 14px; color: var(--theme-accent); }
+button.visualization-link:hover { background: var(--theme-hover); }
 .message-markdown hr { border: 0; border-top: 1px solid var(--line); margin: .8em 0; }
 .message-markdown table { display: block; width: max-content; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: .65em 0; }
 .message-markdown :is(th, td) { padding: .35em .65em; border: 1px solid var(--line); }

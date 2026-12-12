@@ -1,4 +1,6 @@
 import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { app, BrowserWindow, dialog, Menu, safeStorage, shell } from 'electron';
 import { startServer } from './server.mjs';
 import { createDesktopTools } from './lib/electron-tools.mjs';
@@ -14,6 +16,24 @@ let local;
 let pickerOpen = false;
 const desktopTools = createDesktopTools(() => mainWindow);
 const preview = createPreview(() => mainWindow);
+
+function openVSCode(file) {
+  let executable = 'code';
+  if (process.platform === 'win32') {
+    const installations = [
+      process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'Microsoft VS Code'),
+      ...[process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean).map((root) => path.join(root, 'Microsoft VS Code')),
+      ...(process.env.PATH ?? '').split(path.delimiter).map((entry) => entry.replace(/^"|"$/g, '')).filter(path.isAbsolute)
+        .flatMap((entry) => [entry, path.resolve(entry, '..')]),
+    ].filter(Boolean);
+    executable = installations.map((directory) => path.join(directory, 'Code.exe')).find(existsSync) ?? 'Code.exe';
+  }
+  return new Promise((resolve) => {
+    const child = spawn(executable, [file], { detached: true, stdio: 'ignore', windowsHide: true });
+    child.once('spawn', () => { child.unref(); resolve(''); });
+    child.once('error', () => resolve('VS Code bulunamadı. Kurulumunu veya PATH ayarını kontrol et.'));
+  });
+}
 
 function focusWindow() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -81,6 +101,7 @@ async function open() {
     temporarySecrets: process.platform === 'linux',
     async openProjectItem(file, action) {
       if (action === 'reveal') shell.showItemInFolder(file);
+      else if (action === 'vscode') return openVSCode(file);
       else return shell.openPath(file);
     },
     desktopTools: desktopTools.handlers,

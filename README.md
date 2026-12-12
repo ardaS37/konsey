@@ -17,6 +17,9 @@ Konsey is a desktop workspace for coding agents and API models on Windows and Li
 - Open a message’s **…** menu to branch from that point, edit and resend a user message, or regenerate an answer. Use the branch picker in the agent header to switch between versions. Branches share the project files and team. Konsey uses a native Codex fork when the exact turn is available and otherwise starts with recent saved text from that branch.
 - Open **Usage** under the composer or type `/usage` to see context and provider-reported account limits. OpenCode also reports the session cost in USD when available.
 - Browse and search project files, edit code, and compare saved changes in **Diff**. Right-click a file to open it with its default application or reveal it in Explorer. Open a running HTTP or HTTPS address, such as `http://localhost:3000`, in **Web**.
+- Create a Git worktree from the project menu or when adding a coding agent. Konsey creates a branch at the current HEAD and opens the worktree as a separate project with its own Diff. Use the project menu to remove a project from Konsey while keeping its folder on disk. To delete a team and its conversations, open **Agent teams → Edit team**.
+- Use **Search conversations** in the project menu or press Ctrl+Shift+F to find saved messages, chat branches, and worker tasks across teams. **Test and build** stores project commands and displays their duration, exit code, and output. **Task templates** save a prompt, roles from the current team, and an optional test command.
+- Open **Compare models** in the project menu to send the same prompt to multiple models and compare their responses, elapsed time, and reported cost. Enable separate Git worktrees to compare coding changes.
 - Open **Terminal** from the top bar or press Ctrl + backtick. Choose an installed shell and use **+** to open a terminal in the current project folder. Open multiple tabs and hide the panel while their shells keep running.
 - Paste or drop files and images into the composer. Images are sent to models that support them. Text files are included as context, and other files up to 12 MB are stored locally for the agent to read.
 - Open **Connections → Integrations** to add an HTTP or stdio MCP server, import a `SKILL.md` folder, or install a provider plugin.
@@ -28,6 +31,8 @@ Konsey is a desktop workspace for coding agents and API models on Windows and Li
 ![Orchestrator chat and worker results in the red and gold Konsey theme](docs/screenshots/orchestrator.png)
 
 The screenshots show the bundled sample project and example conversations.
+
+Choose **Light** in Settings for either layout. Use **Open in VS Code** from the project menu or a file’s context menu in the desktop app. Under **Connections → Local model settings**, configure your running Ollama or LM Studio server. The default OpenAI-compatible URLs are `http://127.0.0.1:11434/v1` for Ollama and `http://127.0.0.1:1234/v1` for LM Studio.
 
 ## Install Konsey
 
@@ -72,6 +77,8 @@ GitHub Copilot uses the local CLI’s [ACP connection](https://docs.github.com/e
 OpenCode uses the installed CLI, existing sign-ins, and each project's OpenCode configuration. Open **Connections → OpenCode settings** to specify the executable path, paste or import a JSON override, and add API tokens as environment variables. Use `{env:OPENAI_API_KEY}` in JSON to reference a saved token. The desktop app encrypts saved settings using Windows' credential protection or the Linux system keyring. On Linux without a supported keyring, manual settings stay in memory for the current app session.
 
 Open **Settings → API connections** to manage keys for Google AI Studio, DeepSeek, Perplexity, Refuseless, Higgsfield, and ElevenLabs. Konsey encrypts stored keys using the operating system’s credential protection. On Linux without a system keyring, keys stay in memory for the current session. [Google AI Studio API keys](https://aistudio.google.com/apikey) · [Higgsfield API keys](https://open.higgsfield.ai/api-keys) · [ElevenLabs API keys](https://elevenlabs.io/docs/overview/administration/workspaces/api-keys)
+
+Use the same panel to choose the existing CLI sign-in or an optional credential for Codex, Claude Code, and Antigravity. Codex accepts an OpenAI API key or a Codex access token. Claude Code accepts an Anthropic API key or a `claude setup-token` credential. Antigravity accepts a Gemini API key and keeps its API-key sessions in a separate CLI profile. [Codex authentication](https://learn.chatgpt.com/docs/auth) · [Claude Code authentication](https://code.claude.com/docs/en/authentication) · [Antigravity CLI authentication](https://antigravity.google/docs/install/)
 
 Google AI Studio, DeepSeek, Perplexity, and Refuseless provide model selection and streaming chats over their APIs. Use the editor and attachments to work with project files alongside those chats. The **Microsoft Copilot** entry under **Connections** opens Microsoft’s website using your browser session. [Gemini API](https://ai.google.dev/gemini-api/docs/openai) · [DeepSeek API](https://api-docs.deepseek.com/) · [Perplexity Orchestrator API](https://docs.perplexity.ai/api-reference/gateway-chat-completions-post) · [Refuseless API](https://refuseless.com/) · [Microsoft Copilot](https://copilot.microsoft.com/)
 
