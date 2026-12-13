@@ -110,8 +110,8 @@ const stageLabels = {
 };
 const maxPanels = 8;
 const modelProfiles = new Map();
-const palettes = { light: 'Aydınlık', dark: 'True Dark', konsey: 'Konsey', darcula: 'Darcula', dracula: 'Dracula', nord: 'Nord', graphite: 'Grafit', amber: 'Kehribar', blue: 'Gece mavisi', green: 'Fosfor' };
-let appearance = { mode: 'terminal', palettes: { terminal: 'dark', standard: 'graphite' } };
+const palettes = { dark: 'Tam Siyah / Tam Beyaz', konsey: 'Konsey', darcula: 'Darcula', dracula: 'Dracula', nord: 'Nord', graphite: 'Grafit', amber: 'Kehribar', blue: 'Gece mavisi', green: 'Fosfor' };
+let appearance = { mode: 'terminal', scheme: 'dark', palettes: { terminal: 'dark', standard: 'graphite' } };
 let availableTools = [];
 let platform = '';
 const catalogs = {};
@@ -2818,6 +2818,7 @@ function integrationsDialog() {
 function applyAppearance() {
   document.documentElement.dataset.appearance = appearance.mode;
   document.documentElement.dataset.palette = appearance.palettes[appearance.mode];
+  document.documentElement.dataset.scheme = appearance.scheme;
   terminalPanel?.refreshTheme();
 }
 
@@ -2849,6 +2850,9 @@ function appearanceDialog() {
     };
     const mode = el('select', '', option('terminal', 'Terminal'), option('standard', t('Klasik')));
     mode.value = appearance.mode;
+    const scheme = el('select', '', option('dark', t('Karanlık')), option('light', t('Aydınlık')));
+    scheme.value = appearance.scheme;
+    scheme.onchange = () => { appearance.scheme = scheme.value; applyAppearance(); saveView(); };
     const swatches = el('div', 'theme-swatches');
     swatches.setAttribute('role', 'group');
     swatches.setAttribute('aria-label', t('Renk teması'));
@@ -2877,7 +2881,7 @@ function appearanceDialog() {
     const done = button('button-primary', '', t('Tamam'));
     done.onclick = close;
     drawPalettes();
-    body.append(field(t('Dil'), locale), field(t('Görünüm'), mode), el('div', 'field', el('span', '', t('Renk teması')), swatches), el('div', 'dialog-actions', connections, media, desktop, done));
+    body.append(field(t('Dil'), locale), field(t('Görünüm'), mode), field(t('Tema modu'), scheme), el('div', 'field', el('span', '', t('Renk teması')), swatches), el('div', 'dialog-actions', connections, media, desktop, done));
   });
 }
 
@@ -3892,7 +3896,14 @@ async function init() {
     }
     if (Array.isArray(view.modelProfiles)) for (const [key, values] of view.modelProfiles) modelProfiles.set(key, values);
     if (['terminal', 'standard'].includes(view.appearance?.mode)) appearance.mode = view.appearance.mode;
-    for (const mode of ['terminal', 'standard']) if (Object.hasOwn(palettes, view.appearance?.palettes?.[mode])) appearance.palettes[mode] = view.appearance.palettes[mode];
+    const savedPalettes = view.appearance?.palettes;
+    appearance.scheme = ['light', 'dark'].includes(view.appearance?.scheme)
+      ? view.appearance.scheme : savedPalettes?.[appearance.mode] === 'light' ? 'light' : 'dark';
+    for (const mode of ['terminal', 'standard']) {
+      const palette = savedPalettes?.[mode];
+      if (Object.hasOwn(palettes, palette)) appearance.palettes[mode] = palette;
+      else if (palette === 'light') appearance.palettes[mode] = 'dark';
+    }
     editorProject = projectOf(view.editorProject)?.id || projects[0].id;
     ({ agents, selectedId, viewMode, orchestration, messageQueues, teamId, teamList, teamCache, rightPanel } = readProjectWorkspace(view, editorProject));
     if (!Array.isArray(view.agents) && editorProject === 'demo') {

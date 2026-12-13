@@ -32,7 +32,7 @@ Konsey is a desktop workspace for coding agents and API models on Windows and Li
 
 The screenshots show the bundled sample project and example conversations.
 
-Choose **Light** in Settings for either layout. Use **Open in VS Code** from the project menu or a file’s context menu in the desktop app. Under **Connections → Local model settings**, configure your running Ollama or LM Studio server. The default OpenAI-compatible URLs are `http://127.0.0.1:11434/v1` for Ollama and `http://127.0.0.1:1234/v1` for LM Studio.
+Choose **Light** or **Dark** under **Theme mode** in Settings. The mode applies to every color palette, including **True Black / True White**, while Terminal and Classic remember their own palette. Use **Open in VS Code** from the project menu or a file’s context menu in the desktop app. Under **Connections → Local model settings**, configure your running Ollama or LM Studio server. The default OpenAI-compatible URLs are `http://127.0.0.1:11434/v1` for Ollama and `http://127.0.0.1:1234/v1` for LM Studio.
 
 ## Install Konsey
 
