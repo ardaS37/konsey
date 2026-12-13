@@ -111,7 +111,8 @@ const stageLabels = {
 const maxPanels = 8;
 const modelProfiles = new Map();
 const palettes = { dark: 'Tam Siyah / Tam Beyaz', konsey: 'Konsey', darcula: 'Darcula', dracula: 'Dracula', nord: 'Nord', graphite: 'Grafit', amber: 'Kehribar', blue: 'Gece mavisi', green: 'Fosfor' };
-let appearance = { mode: 'terminal', scheme: 'dark', palettes: { terminal: 'dark', standard: 'graphite' } };
+let appearance = { mode: 'terminal', scheme: 'system', palettes: { terminal: 'dark', standard: 'graphite' } };
+const systemDarkTheme = matchMedia('(prefers-color-scheme: dark)');
 let availableTools = [];
 let platform = '';
 const catalogs = {};
@@ -2819,7 +2820,7 @@ function integrationsDialog() {
 function applyAppearance() {
   document.documentElement.dataset.appearance = appearance.mode;
   document.documentElement.dataset.palette = appearance.palettes[appearance.mode];
-  document.documentElement.dataset.scheme = appearance.scheme;
+  document.documentElement.dataset.scheme = appearance.scheme === 'system' ? (systemDarkTheme.matches ? 'dark' : 'light') : appearance.scheme;
   $('app').classList.toggle('hide-brand', appearance.hideBrand === true);
   terminalPanel?.refreshTheme();
 }
@@ -2852,7 +2853,7 @@ function appearanceDialog() {
     };
     const mode = el('select', '', option('terminal', 'Terminal'), option('standard', t('Klasik')));
     mode.value = appearance.mode;
-    const scheme = el('select', '', option('dark', t('Karanlık')), option('light', t('Aydınlık')));
+    const scheme = el('select', '', option('system', t('Sistem')), option('dark', t('Karanlık')), option('light', t('Aydınlık')));
     scheme.value = appearance.scheme;
     scheme.onchange = () => { appearance.scheme = scheme.value; applyAppearance(); saveView(); };
     const swatches = el('div', 'theme-swatches');
@@ -3927,8 +3928,8 @@ async function init() {
     const savedPalettes = view.appearance?.palettes;
     appearance.hideBrand = view.appearance?.hideBrand === true;
     appearance.keepInTray = view.appearance?.keepInTray === true;
-    appearance.scheme = ['light', 'dark'].includes(view.appearance?.scheme)
-      ? view.appearance.scheme : savedPalettes?.[appearance.mode] === 'light' ? 'light' : 'dark';
+    appearance.scheme = ['light', 'dark', 'system'].includes(view.appearance?.scheme)
+      ? view.appearance.scheme : savedPalettes?.[appearance.mode] === 'light' ? 'light' : savedPalettes ? 'dark' : 'system';
     for (const mode of ['terminal', 'standard']) {
       const palette = savedPalettes?.[mode];
       if (Object.hasOwn(palettes, palette)) appearance.palettes[mode] = palette;
@@ -3960,4 +3961,5 @@ async function init() {
   }
 }
 
+systemDarkTheme.addEventListener('change', () => { if (appearance.scheme === 'system') applyAppearance(); });
 init();

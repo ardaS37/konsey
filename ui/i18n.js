@@ -18,6 +18,7 @@ const english = {
   'Aydınlık': 'Light',
   'Karanlık': 'Dark',
   'Tema modu': 'Theme mode',
+  'Sistem': 'System',
   'Tam Siyah / Tam Beyaz': 'True Black / True White',
   'Yerel model ayarları': 'Local model settings',
   'Git worktree aç': 'Create Git worktree',
