@@ -51,6 +51,8 @@ svg.icon { width: 16px; height: 16px; flex: none; vertical-align: middle; }
 .topbar { display: flex; align-items: center; gap: 16px; background: #191b21; border-bottom: 1px solid var(--line); padding: 0 18px; }
 .brand { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 680; letter-spacing: -.65px; white-space: nowrap; }
 .brand-period { color: var(--accent); }
+.hide-brand .topbar .brand, .hide-brand .topbar .top-divider { display: none; }
+.about-logo { width: 48px; height: 48px; }
 .top-divider { align-self: center; width: 1px; height: 21px; background: var(--line); margin-left: 3px; }
 .top-project { display: flex; align-items: center; gap: 8px; max-width: 38vw; color: var(--sub); min-height: 32px; padding: 0 7px; border-radius: 6px; }
 .top-project:hover, .icon-button:hover, .connection-button:hover { background: #292c36; color: var(--text); }

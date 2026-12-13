@@ -121,7 +121,7 @@ function validImages(image, photos) {
 export async function startServer({
   dataDir = defaultDataDir, exampleDir = path.join(here, 'example'), port = 0,
   runner = runAgent, catalog = getCatalog, usage = getProviderUsage, claudeContext = getClaudeContext, folderPicker = pickFolder,
-  installPlugin = installProviderPlugin, openProjectItem, openObsidian, desktopTools = {}, preview, terminals, secretStorage, temporarySecrets,
+  installPlugin = installProviderPlugin, openProjectItem, openObsidian, desktopTools = {}, preview, terminals, secretStorage, temporarySecrets, trayAvailable = false,
 } = {}) {
   const state = await openState(dataDir, exampleDir);
   const openCode = openCodeSettings(dataDir, secretStorage, temporarySecrets);
@@ -187,7 +187,7 @@ export async function startServer({
       }
       if (request.headers['x-tezgah-token'] !== token) throw failure('Konsey’i başlangıç bağlantısından aç.', 403);
       const query = url.searchParams;
-      if (route === '/api/state' && method === 'GET') return json(response, { ...state.snapshot(), tools: Object.keys(desktopTools), preview: !!preview, terminals: !!terminals, fileActions: !!openProjectItem, platform: process.platform });
+      if (route === '/api/state' && method === 'GET') return json(response, { ...state.snapshot(), tools: Object.keys(desktopTools), preview: !!preview, terminals: !!terminals, fileActions: !!openProjectItem, trayAvailable, platform: process.platform });
       if (terminals && (route === '/api/terminal' || route.startsWith('/api/terminal/'))) {
         const project = state.project(query.get('project'));
         if (route === '/api/terminal' && method === 'GET') return json(response, { profiles: terminals.profiles() });
@@ -609,6 +609,7 @@ export async function startServer({
   origin = `http://${host}`;
   return {
     server, url: `${origin}/#${token}`, getLocale,
+    keepInTray: () => trayAvailable && state.snapshot().view?.appearance?.keepInTray === true,
     async close() {
       terminals?.close();
       const turns = [...active.values()];

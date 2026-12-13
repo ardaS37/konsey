@@ -1,11 +1,12 @@
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { app, BrowserWindow, dialog, Menu, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, dialog, Menu, net, safeStorage, shell, Tray } from 'electron';
 import { startServer } from './server.mjs';
 import { createDesktopTools } from './lib/electron-tools.mjs';
 import { createPreview } from './lib/preview.mjs';
 import { createTerminals } from './lib/terminals.mjs';
+import { downloadInstaller, findUpdate } from './lib/updates.mjs';
 import { translate } from './ui/i18n.js';
 
 app.setName('Konsey');
@@ -14,8 +15,60 @@ app.setAppUserModelId('io.github.ardas37.tezgah');
 let mainWindow;
 let local;
 let pickerOpen = false;
+let tray;
+let exitRequested = false;
+const iconPath = path.join(app.getAppPath(), process.platform === 'win32' ? 'assets/konsey.ico' : 'ui/logo.png');
 const desktopTools = createDesktopTools(() => mainWindow);
 const preview = createPreview(() => mainWindow);
+
+function watchForUpdates(window) {
+  if (!app.isPackaged) return;
+  let checking = false;
+  let offered = '';
+  const fetch = (url, options) => net.fetch(url, options);
+  const packageType = process.arch !== 'x64' ? '' : process.platform === 'win32' ? 'exe' :
+    process.platform !== 'linux' || process.env.APPIMAGE ? '' :
+      existsSync('/etc/fedora-release') ? 'rpm' : existsSync('/etc/debian_version') ? 'deb' : '';
+  const check = async () => {
+    if (checking || window.isDestroyed() || !window.isVisible()) return;
+    checking = true;
+    const t = (label, values) => translate(local?.getLocale(), label, values);
+    try {
+      const update = await findUpdate(fetch, app.getVersion(), packageType);
+      if (!update || update.version === offered || window.isDestroyed() || !window.isVisible()) return;
+      offered = update.version;
+      const { response } = await dialog.showMessageBox(window, {
+        type: 'info', title: 'Konsey',
+        message: t('Konsey {version} hazır.', { version: update.version }),
+        detail: t(update.installer ? 'Güncellemek için yeni kurulum paketini indirip aç.' : 'İşletim sistemine uygun paketi GitHub Releases üzerinden indir.'),
+        buttons: [t('Daha sonra'), t(update.installer ? 'Güncelle' : 'Sürümü aç')],
+        defaultId: 1, cancelId: 0,
+      });
+      if (response !== 1 || window.isDestroyed()) return;
+      try {
+        if (update.installer) {
+          const installer = await downloadInstaller(fetch, update, app.getPath('temp'));
+          if (window.isDestroyed()) return;
+          const error = await shell.openPath(installer);
+          if (error && process.platform === 'linux') await shell.openExternal(update.url);
+          else if (error) throw new Error(error);
+        } else {
+          await shell.openExternal(update.url);
+        }
+      } catch {
+        offered = '';
+        if (!window.isDestroyed()) await dialog.showMessageBox(window, {
+          type: 'error', title: 'Konsey', message: t('Güncelleme indirilemedi veya doğrulanamadı.'),
+        });
+      }
+    } catch {
+      // A failed background check must not interrupt startup or agent sessions.
+    } finally { checking = false; }
+  };
+  const first = setTimeout(check, 12_000);
+  const repeat = setInterval(check, 6 * 60 * 60 * 1000);
+  window.once('closed', () => { clearTimeout(first); clearInterval(repeat); });
+}
 
 function openVSCode(file) {
   let executable = 'code';
@@ -40,6 +93,31 @@ function focusWindow() {
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+}
+
+function closeToTray(window, event) {
+  if (exitRequested || !local?.keepInTray()) return;
+  event.preventDefault();
+  const locale = local.getLocale();
+  try {
+    tray ??= new Tray(iconPath);
+    tray.setToolTip('Konsey');
+    tray.removeAllListeners('click');
+    tray.on('click', focusWindow);
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: translate(locale, 'Konsey’i aç'), click: focusWindow },
+      { label: translate(locale, 'Konsey’den çık'), click: () => {
+        focusWindow();
+        exitRequested = true;
+        window.close();
+      } },
+    ]));
+    window.hide();
+  } catch {
+    tray?.destroy();
+    tray = undefined;
+    dialog.showErrorBox('Konsey', translate(locale, 'Sistem tepsisi açılamadı. Ayarlardan arka planda çalışmayı kapatabilirsin.'));
+  }
 }
 
 async function pickFolder(locale) {
@@ -89,6 +167,7 @@ function configureWindow(window, url) {
       cancelId: 0,
     });
     if (response === 1) event.preventDefault();
+    else exitRequested = false;
   });
 }
 
@@ -107,12 +186,13 @@ async function open() {
     desktopTools: desktopTools.handlers,
     preview,
     terminals: createTerminals(),
+    trayAvailable: true,
     exampleDir: app.isPackaged ? path.join(process.resourcesPath, 'example') : undefined,
   });
 
   const window = new BrowserWindow({
     title: 'Konsey',
-    icon: path.join(app.getAppPath(), process.platform === 'win32' ? 'assets/konsey.ico' : 'ui/logo.png'),
+    icon: iconPath,
     width: 1500,
     height: 940,
     minWidth: 740,
@@ -128,15 +208,19 @@ async function open() {
   });
   mainWindow = window;
   window.once('ready-to-show', focusWindow);
-  window.on('closed', () => { mainWindow = undefined; preview.close(); desktopTools.close(); });
+  window.on('close', (event) => closeToTray(window, event));
+  window.on('show', () => { tray?.destroy(); tray = undefined; });
+  window.on('closed', () => { mainWindow = undefined; tray?.destroy(); tray = undefined; preview.close(); desktopTools.close(); });
   configureWindow(window, local.url);
   await window.loadURL(local.url);
+  watchForUpdates(window);
 }
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', focusWindow);
+  app.on('before-quit', () => { exitRequested = true; });
   app.on('window-all-closed', async () => {
     try { await local?.close(); }
     finally { app.quit(); }

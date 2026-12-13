@@ -140,6 +140,7 @@ let searchTimer;
 let searchVersion = 0;
 let toastTimer, saveTimer, stateWrites = Promise.resolve(), popAnchor, popRender, popPoint;
 let fileActions = false;
+let trayAvailable = false;
 const commandResults = new Map();
 let comparison = [];
 
@@ -2819,6 +2820,7 @@ function applyAppearance() {
   document.documentElement.dataset.appearance = appearance.mode;
   document.documentElement.dataset.palette = appearance.palettes[appearance.mode];
   document.documentElement.dataset.scheme = appearance.scheme;
+  $('app').classList.toggle('hide-brand', appearance.hideBrand === true);
   terminalPanel?.refreshTheme();
 }
 
@@ -2878,10 +2880,35 @@ function appearanceDialog() {
     media.onclick = mediaSettingsDialog;
     const desktop = button('secondary-button', '', icon('monitor'), t('Bilgisayar ve tarayıcı kontrolü'));
     desktop.onclick = () => desktopControlsDialog();
+    const about = button('secondary-button', '', t('Hakkında'));
+    about.onclick = aboutDialog;
+    const preference = (key, label) => {
+      const checkbox = el('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = appearance[key] === true;
+      checkbox.onchange = () => { appearance[key] = checkbox.checked; applyAppearance(); void saveView(true); };
+      return el('label', 'feature-toggle', checkbox, t(label));
+    };
     const done = button('button-primary', '', t('Tamam'));
     done.onclick = close;
     drawPalettes();
-    body.append(field(t('Dil'), locale), field(t('Görünüm'), mode), field(t('Tema modu'), scheme), el('div', 'field', el('span', '', t('Renk teması')), swatches), el('div', 'dialog-actions', connections, media, desktop, done));
+    body.append(field(t('Dil'), locale), field(t('Görünüm'), mode), field(t('Tema modu'), scheme),
+      el('div', 'field', el('span', '', t('Renk teması')), swatches),
+      preference('hideBrand', 'Üst çubuktaki logo ve program adını gizle'));
+    if (trayAvailable) body.append(preference('keepInTray', 'Pencere kapanınca sistem tepsisinde çalışmaya devam et'));
+    body.append(el('div', 'dialog-actions', about, connections, media, desktop, done));
+  });
+}
+
+function aboutDialog() {
+  openDialog(t('Hakkında'), (body, close) => {
+    const done = button('button-primary', '', t('Tamam'));
+    done.onclick = close;
+    body.append(el('img', 'about-logo'), el('strong', '', 'Konsey'), el('div', '', t('Hazırlayan Arda Saplıoğlu')),
+      el('div', 'dialog-actions', externalLink('https://github.com/ardaS37', 'GitHub · ardaS37'), done));
+    const logo = body.querySelector('img');
+    logo.src = '/logo.png';
+    logo.alt = '';
   });
 }
 
@@ -3887,6 +3914,7 @@ async function init() {
     availableTools = state.tools || [];
     platform = state.platform;
     fileActions = !!state.fileActions;
+    trayAvailable = state.trayAvailable === true;
     const view = state.view || {};
     setLocale(view.locale);
     localizePage();
@@ -3897,6 +3925,8 @@ async function init() {
     if (Array.isArray(view.modelProfiles)) for (const [key, values] of view.modelProfiles) modelProfiles.set(key, values);
     if (['terminal', 'standard'].includes(view.appearance?.mode)) appearance.mode = view.appearance.mode;
     const savedPalettes = view.appearance?.palettes;
+    appearance.hideBrand = view.appearance?.hideBrand === true;
+    appearance.keepInTray = view.appearance?.keepInTray === true;
     appearance.scheme = ['light', 'dark'].includes(view.appearance?.scheme)
       ? view.appearance.scheme : savedPalettes?.[appearance.mode] === 'light' ? 'light' : 'dark';
     for (const mode of ['terminal', 'standard']) {
