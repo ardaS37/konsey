@@ -6,6 +6,21 @@ const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '
 const escapeHtml = (text) => text.replace(/[&<>"']/g, (character) => entities[character]);
 const visualizationStart = '\uE200visualize\uE202';
 const visualizationEnd = '\uE201';
+const absolutePath = /^(?:[a-z]:[/\\]|\/(?![/\\]))/i;
+
+function folderDestination(href) {
+  let location = href;
+  if (/^file:/i.test(location)) {
+    const url = URL.parse(location);
+    if (!url || url.host || url.search || url.hash) return;
+    location = url.pathname.replace(/^\/(?=[a-z]:\/)/i, '');
+  }
+  try { location = decodeURIComponent(location); } catch { return; }
+  if (!location || location.startsWith('#') || /[\u0000-\u001f]/.test(location)) return;
+  location = location.replaceAll('\\', '/');
+  if (location.startsWith('//') || (!absolutePath.test(location) && /^[a-z][a-z\d+.-]*:/i.test(location))) return;
+  return location;
+}
 const displayRules = [/^\$\$([\s\S]*?)\$\$/, /^\\\[([\s\S]*?)\\\]/];
 const inlineRules = [
   /^\\{1,2}\(([^\n]*?)\\{1,2}\)/,
@@ -33,6 +48,16 @@ function renderMath({ raw, text, displayMode }) {
 const markdown = new Marked({ gfm: true, breaks: true }, {
   renderer: {
     html: ({ raw }) => escapeHtml(raw),
+    link({ href, tokens }) {
+      const folder = folderDestination(href);
+      if (!folder) return false;
+      return `<span data-folder-path="${escapeHtml(folder)}">${this.parser.parseInline(tokens)}</span>`;
+    },
+    codespan({ text }) {
+      const folder = absolutePath.test(text) && folderDestination(text);
+      if (!folder) return false;
+      return `<span data-folder-path="${escapeHtml(folder)}"><code>${escapeHtml(text)}</code></span>`;
+    },
     image({ href, text }) {
       const label = escapeHtml(text || href);
       const destination = escapeHtml(href);
@@ -83,8 +108,22 @@ const markdown = new Marked({ gfm: true, breaks: true }, {
   }],
 });
 
-export function renderMarkdown(text, visualization) {
+export function renderMarkdown(text, visualization, openFolder) {
   const fragment = DOMPurify.sanitize(markdown.parse(text), { RETURN_DOM_FRAGMENT: true });
+  for (const placeholder of fragment.querySelectorAll('[data-folder-path]')) {
+    if (!openFolder) {
+      placeholder.replaceWith(...placeholder.childNodes);
+      continue;
+    }
+    const folder = placeholder.dataset.folderPath;
+    const link = document.createElement('button');
+    link.type = 'button';
+    link.className = 'message-folder-link';
+    link.title = folder;
+    link.append(...placeholder.childNodes);
+    link.addEventListener('click', () => openFolder(folder));
+    placeholder.replaceWith(link);
+  }
   for (const placeholder of fragment.querySelectorAll('[data-visualization-path]')) {
     const path = placeholder.dataset.visualizationPath;
     const name = path.split(/[/\\]/).at(-1);

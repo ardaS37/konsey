@@ -115,6 +115,9 @@ svg.icon { width: 16px; height: 16px; flex: none; vertical-align: middle; }
 .agent-label small { color: var(--sub); font-size: 10.5px; }
 .agent-dot.ready { background: #78bb9a; }
 .agent-dot.running { background: var(--accent); box-shadow: 0 0 8px #f5a57377; animation: pulse 1.65s infinite ease-in-out; }
+.agent-running-label { display: inline-flex; align-items: center; gap: 5px; flex: none; color: var(--accent); font-size: 11px; }
+@media (prefers-reduced-motion: reduce) { .agent-dot.running { animation: none; } }
+.many-tiles .agent-running-label { font-size: 0; gap: 0; }
 .agent-dot.error { background: #e48189; }
 @keyframes pulse { 50% { opacity: .45; } }
 .files-section { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -344,6 +347,8 @@ svg.icon { width: 16px; height: 16px; flex: none; vertical-align: middle; }
 .message-markdown blockquote { margin: .65em 0; padding: .15em 0 .15em .85em; border-inline-start: 2px solid var(--line); color: var(--sub); }
 .message-markdown blockquote > :last-child { margin-bottom: 0; }
 .message-markdown a { color: var(--accent); text-underline-offset: 2px; }
+.message-folder-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; text-align: inherit; overflow-wrap: anywhere; }
+.message-folder-link code { color: inherit; }
 .visualization-link { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; padding: 4px 7px; color: var(--theme-text); background: var(--theme-raised); border: 1px solid var(--theme-rule); border-radius: 4px; text-align: left; vertical-align: middle; }
 .visualization-link .icon { width: 14px; height: 14px; color: var(--theme-accent); }
 button.visualization-link:hover { background: var(--theme-hover); }

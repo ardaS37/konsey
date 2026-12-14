@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, stat } from 'node:fs/promises';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -121,7 +121,7 @@ function validImages(image, photos) {
 export async function startServer({
   dataDir = defaultDataDir, exampleDir = path.join(here, 'example'), port = 0,
   runner = runAgent, catalog = getCatalog, usage = getProviderUsage, claudeContext = getClaudeContext, folderPicker = pickFolder,
-  installPlugin = installProviderPlugin, openProjectItem, openObsidian, desktopTools = {}, preview, terminals, secretStorage, temporarySecrets, trayAvailable = false,
+  installPlugin = installProviderPlugin, openProjectItem, openObsidian, desktopTools = {}, preview, terminals, secretStorage, temporarySecrets, trayAvailable = false, checkUpdates,
 } = {}) {
   const state = await openState(dataDir, exampleDir);
   const openCode = openCodeSettings(dataDir, secretStorage, temporarySecrets);
@@ -187,7 +187,11 @@ export async function startServer({
       }
       if (request.headers['x-tezgah-token'] !== token) throw failure('Konsey’i başlangıç bağlantısından aç.', 403);
       const query = url.searchParams;
-      if (route === '/api/state' && method === 'GET') return json(response, { ...state.snapshot(), tools: Object.keys(desktopTools), preview: !!preview, terminals: !!terminals, fileActions: !!openProjectItem, trayAvailable, platform: process.platform });
+      if (route === '/api/state' && method === 'GET') return json(response, { ...state.snapshot(), tools: Object.keys(desktopTools), preview: !!preview, terminals: !!terminals, fileActions: !!openProjectItem, trayAvailable, updateChecks: !!checkUpdates, platform: process.platform });
+      if (route === '/api/updates/check' && method === 'POST' && checkUpdates) {
+        if (request.headers.origin !== origin) throw failure('Bu yerel adres kullanılamıyor.', 403);
+        return json(response, { status: await checkUpdates() });
+      }
       if (terminals && (route === '/api/terminal' || route.startsWith('/api/terminal/'))) {
         const project = state.project(query.get('project'));
         if (route === '/api/terminal' && method === 'GET') return json(response, { profiles: terminals.profiles() });
@@ -404,8 +408,27 @@ export async function startServer({
       if (route === '/api/file/open' && method === 'POST' && openProjectItem) {
         if (request.headers.origin !== origin) throw failure('Bu yerel adres kullanılamıyor.', 403);
         const { project, file, action } = await parseBody(request);
-        if (!['open', 'reveal', 'vscode'].includes(action) || typeof file !== 'string' || (!file && action !== 'vscode')) throw failure('Geçersiz dosya işlemi.');
-        const target = await projectPath(state.project(project), file);
+        if (!['open', 'reveal', 'vscode', 'folder'].includes(action) || typeof file !== 'string' || (!file && action !== 'vscode')) throw failure('Geçersiz dosya işlemi.');
+        let target;
+        if (action === 'folder') {
+          const folder = file.replaceAll('\\', '/');
+          const localAbsolute = process.platform === 'win32' ? /^[a-z]:\/[^:]*$/i : /^\/(?!\/)/;
+          if (folder.length > 4096 || /[\u0000-\u001f]/.test(folder) || folder.startsWith('//') ||
+              (path.isAbsolute(folder) && !localAbsolute.test(folder)) ||
+              (process.platform === 'win32' && folder.includes(':') && !localAbsolute.test(folder))) {
+            throw failure('Geçersiz klasör bağlantısı.');
+          }
+          try {
+            target = path.isAbsolute(folder) ? await realpath(folder) :
+              await projectPath(state.project(project), path.posix.normalize(folder).replace(/^\.\/?$|\/$/g, ''));
+            if (/^[/\\]{2}/.test(target) || !(await stat(target)).isDirectory()) throw failure('Klasör bulunamadı.', 404);
+          } catch (error) {
+            if (['ENOENT', 'ENOTDIR'].includes(error.code)) throw failure('Klasör bulunamadı.', 404);
+            throw error;
+          }
+        } else {
+          target = await projectPath(state.project(project), file);
+        }
         const error = await openProjectItem(target, action);
         if (error) throw failure(error);
         return json(response, { opened: true });

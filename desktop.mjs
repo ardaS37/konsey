@@ -17,25 +17,27 @@ let local;
 let pickerOpen = false;
 let tray;
 let exitRequested = false;
+let checkForUpdates;
 const iconPath = path.join(app.getAppPath(), process.platform === 'win32' ? 'assets/konsey.ico' : 'ui/logo.png');
 const desktopTools = createDesktopTools(() => mainWindow);
 const preview = createPreview(() => mainWindow);
 
 function watchForUpdates(window) {
-  if (!app.isPackaged) return;
   let checking = false;
   let offered = '';
   const fetch = (url, options) => net.fetch(url, options);
   const packageType = process.arch !== 'x64' ? '' : process.platform === 'win32' ? 'exe' :
     process.platform !== 'linux' || process.env.APPIMAGE ? '' :
       existsSync('/etc/fedora-release') ? 'rpm' : existsSync('/etc/debian_version') ? 'deb' : '';
-  const check = async () => {
-    if (checking || window.isDestroyed() || !window.isVisible()) return;
+  const check = async (manual = false) => {
+    if (checking) return 'checking';
+    if (window.isDestroyed() || !window.isVisible()) return 'unavailable';
     checking = true;
     const t = (label, values) => translate(local?.getLocale(), label, values);
     try {
       const update = await findUpdate(fetch, app.getVersion(), packageType);
-      if (!update || update.version === offered || window.isDestroyed() || !window.isVisible()) return;
+      if (!update) return 'current';
+      if ((!manual && update.version === offered) || window.isDestroyed() || !window.isVisible()) return 'unavailable';
       offered = update.version;
       const { response } = await dialog.showMessageBox(window, {
         type: 'info', title: 'Konsey',
@@ -44,7 +46,7 @@ function watchForUpdates(window) {
         buttons: [t('Daha sonra'), t(update.installer ? 'Güncelle' : 'Sürümü aç')],
         defaultId: 1, cancelId: 0,
       });
-      if (response !== 1 || window.isDestroyed()) return;
+      if (response !== 1 || window.isDestroyed()) return 'available';
       try {
         if (update.installer) {
           const installer = await downloadInstaller(fetch, update, app.getPath('temp'));
@@ -61,13 +63,17 @@ function watchForUpdates(window) {
           type: 'error', title: 'Konsey', message: t('Güncelleme indirilemedi veya doğrulanamadı.'),
         });
       }
+      return 'available';
     } catch {
-      // A failed background check must not interrupt startup or agent sessions.
+      return 'failed';
     } finally { checking = false; }
   };
-  const first = setTimeout(check, 12_000);
-  const repeat = setInterval(check, 6 * 60 * 60 * 1000);
-  window.once('closed', () => { clearTimeout(first); clearInterval(repeat); });
+  if (app.isPackaged) {
+    const first = setTimeout(check, 12_000);
+    const repeat = setInterval(check, 6 * 60 * 60 * 1000);
+    window.once('closed', () => { clearTimeout(first); clearInterval(repeat); });
+  }
+  return () => check(true);
 }
 
 function openVSCode(file) {
@@ -187,6 +193,7 @@ async function open() {
     preview,
     terminals: createTerminals(),
     trayAvailable: true,
+    checkUpdates: () => checkForUpdates?.() ?? 'unavailable',
     exampleDir: app.isPackaged ? path.join(process.resourcesPath, 'example') : undefined,
   });
 
@@ -212,8 +219,8 @@ async function open() {
   window.on('show', () => { tray?.destroy(); tray = undefined; });
   window.on('closed', () => { mainWindow = undefined; tray?.destroy(); tray = undefined; preview.close(); desktopTools.close(); });
   configureWindow(window, local.url);
+  checkForUpdates = watchForUpdates(window);
   await window.loadURL(local.url);
-  watchForUpdates(window);
 }
 
 if (!app.requestSingleInstanceLock()) {

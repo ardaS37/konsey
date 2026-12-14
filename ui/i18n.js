@@ -1,4 +1,11 @@
 const english = {
+  'Güncellemeleri denetle': 'Check for updates',
+  'Güncellemeler denetleniyor…': 'Checking for updates…',
+  'Konsey güncel.': 'Konsey is up to date.',
+  'Yeni sürüm mevcut.': 'A new version is available.',
+  'Güncelleme denetimi başarısız oldu.': 'The update check failed.',
+  'Geçersiz klasör bağlantısı.': 'Invalid folder link.',
+  'Klasör bulunamadı.': 'Folder not found.',
   'Konsey {version} hazır.': 'Konsey {version} is available.',
   'Güncellemek için yeni kurulum paketini indirip aç.': 'Download and open the new installer to update.',
   'İşletim sistemine uygun paketi GitHub Releases üzerinden indir.': 'Download the package for your operating system from GitHub Releases.',

@@ -142,6 +142,7 @@ let searchVersion = 0;
 let toastTimer, saveTimer, stateWrites = Promise.resolve(), popAnchor, popRender, popPoint;
 let fileActions = false;
 let trayAvailable = false;
+let updateChecks = false;
 const commandResults = new Map();
 let comparison = [];
 
@@ -756,6 +757,7 @@ function updateAgentControls(agent) {
     branch.onclick = () => branchMenu(branch, agent);
   }
   layout.head.replaceChildren(providerIcon(agent.provider), el('span', 'agent-label', el('strong', '', agent.name), el('small', '', projectOf(agent.project)?.name || t('Proje'))),
+    ...(running ? [el('span', 'agent-running-label', el('span', 'agent-dot running'), t('Çalışıyor'))] : []),
     ...(branch ? [branch] : []), transfer, more);
   const model = composerTool(`model ${agent.provider}`, agent.provider, modelLabel(agent), t('Model seç'));
   model.onclick = () => modelPopover(model, agent);
@@ -1195,7 +1197,11 @@ function renderTranscript(agent, reset = false) {
     }
     if (bubble.text !== message.text) {
       bubble.text = message.text;
-      if (markdown) bubble.body.replaceChildren(renderMarkdown(message.text, (path, name) => visualizationLink(path, name, message.project || agent.project)));
+      if (markdown) {
+        const project = message.project || agent.project;
+        bubble.body.replaceChildren(renderMarkdown(message.text, (path, name) => visualizationLink(path, name, project),
+          fileActions ? (folder) => openWorkspaceFile(project, folder, 'folder') : undefined));
+      }
       else if (message.role === 'error') bubble.body.replaceChildren(el('div', 'turn-error', t(message.text)));
       else bubble.body.textContent = message.role === 'notice' ? t(message.text) : message.text;
     }
@@ -2905,8 +2911,27 @@ function aboutDialog() {
   openDialog(t('Hakkında'), (body, close) => {
     const done = button('button-primary', '', t('Tamam'));
     done.onclick = close;
-    body.append(el('img', 'about-logo'), el('strong', '', 'Konsey'), el('div', '', t('Hazırlayan Arda Saplıoğlu')),
-      el('div', 'dialog-actions', externalLink('https://github.com/ardaS37', 'GitHub · ardaS37'), done));
+    const feedback = el('div');
+    feedback.setAttribute('role', 'status');
+    const check = button('secondary-button', '', t('Güncellemeleri denetle'));
+    check.onclick = async () => {
+      const checking = t('Güncellemeler denetleniyor…');
+      const statuses = {
+        current: 'Konsey güncel.',
+        available: 'Yeni sürüm mevcut.',
+        checking: 'Güncellemeler denetleniyor…',
+      };
+      check.disabled = true;
+      feedback.textContent = checking;
+      try {
+        const { status } = await request('updates/check', { method: 'POST' });
+        feedback.textContent = t(statuses[status] || 'Güncelleme denetimi başarısız oldu.');
+      } catch (error) { feedback.textContent = error.message; }
+      finally { check.disabled = false; }
+    };
+    body.append(el('img', 'about-logo'), el('strong', '', 'Konsey'), el('div', '', t('Hazırlayan Arda Saplıoğlu')));
+    if (updateChecks) body.append(feedback);
+    body.append(el('div', 'dialog-actions', externalLink('https://github.com/ardaS37', 'GitHub · ardaS37'), updateChecks ? check : null, done));
     const logo = body.querySelector('img');
     logo.src = '/logo.png';
     logo.alt = '';
@@ -3916,6 +3941,7 @@ async function init() {
     platform = state.platform;
     fileActions = !!state.fileActions;
     trayAvailable = state.trayAvailable === true;
+    updateChecks = state.updateChecks === true;
     const view = state.view || {};
     setLocale(view.locale);
     localizePage();
