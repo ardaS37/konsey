@@ -74,11 +74,16 @@
         <div id="editing-view" class="right-view" role="tabpanel" aria-labelledby="right-editor">
         <div id="editor-tabs" class="editor-tabs" role="tablist" aria-label="Open files" data-i18n-aria-label="Açık dosyalar"></div>
         <div id="breadcrumbs" class="breadcrumbs"></div>
+        <div id="file-view-controls" class="file-view-controls" hidden>
+          <button id="file-source-button" type="button" class="secondary-button" aria-controls="code-editor" aria-pressed="true" data-i18n="Kaynak">Source</button>
+          <button id="file-preview-button" type="button" class="secondary-button" aria-controls="file-preview" aria-pressed="false" data-i18n="Önizleme">Preview</button>
+        </div>
         <div id="editor-notice" class="editor-notice" hidden></div>
         <div id="code-editor" class="code-editor" hidden>
           <div id="line-gutter" class="line-gutter" aria-hidden="true"><div id="line-numbers"></div></div>
           <div class="code-surface"><pre id="highlight" aria-hidden="true"></pre><textarea id="code-input" aria-label="File contents" data-i18n-aria-label="Dosya içeriği" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off"></textarea></div>
         </div>
+        <div id="file-preview" class="file-preview" hidden></div>
         <div id="editor-empty" class="editor-empty"><div class="editor-empty-icon" data-icon="code"></div><strong data-i18n="Dosya aç">Open a file</strong><span data-i18n="Düzenlemek için gezginden bir dosya seç.">Select a file in the sidebar to edit it.</span></div>
         <div class="editor-foot"><span id="editor-position">—</span><span class="editor-foot-spacer"></span><span id="editor-eol">LF</span><span>UTF-8</span><span id="editor-language" data-i18n="Metin">Plain text</span></div>
         </div>

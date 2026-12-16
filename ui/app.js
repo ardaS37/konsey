@@ -1,4 +1,5 @@
 import { bindEditor, language } from './editor.js';
+import { previewFormat, renderFilePreview } from './file-preview.js';
 import { bindInspector } from './inspector.js';
 import { getLocale, localizePage, setLocale, t } from './i18n.js';
 import { renderMarkdown } from './markdown.js';
@@ -503,6 +504,17 @@ function renderWorkerMonitor() {
     view.setAttribute('aria-label', view.title);
     view.disabled = !worker;
     view.onclick = () => selectAgent(worker, true);
+    const canOpenSideBySide = !!worker && !job.nativeId;
+    row.classList.toggle('worker-job-can-split', canOpenSideBySide);
+    row.ondblclick = canOpenSideBySide ? (event) => {
+      if (event.target.closest('button, input, textarea, select, a, .approval')) return;
+      viewMode = 'split';
+      selectedId = worker.id;
+      renderAgents();
+      renderGlobal();
+      selectAgent(worker, true);
+      saveView();
+    } : null;
     const requests = row.querySelector('.worker-approvals');
     for (const card of [...requests.children]) if (!approvals.includes(card)) card.remove();
     for (const card of approvals) if (card.parentElement !== requests) requests.append(card);
@@ -3727,6 +3739,37 @@ function setActiveTab(key) {
   for (const agent of agents) updateAgentControls(agent);
 }
 
+let displayedPreview;
+function updateFileView(tab) {
+  const format = previewFormat(tab?.file);
+  const showingPreview = !!(format && tab.preview);
+  $('file-view-controls').hidden = !format;
+  $('file-source-button').setAttribute('aria-pressed', !showingPreview);
+  $('file-preview-button').setAttribute('aria-pressed', showingPreview);
+  $('code-editor').hidden = !tab || showingPreview;
+  const preview = $('file-preview');
+  preview.hidden = !showingPreview;
+  if (!showingPreview) {
+    if (displayedPreview) preview.replaceChildren();
+    displayedPreview = undefined;
+    return;
+  }
+  const locale = getLocale();
+  if (displayedPreview?.tab === tab && displayedPreview.text === tab.text && displayedPreview.locale === locale) return;
+  preview.replaceChildren(renderFilePreview(format, tab.text));
+  preview.scrollTop = 0;
+  displayedPreview = { tab, text: tab.text, locale };
+}
+
+for (const [id, enabled] of [['file-source-button', false], ['file-preview-button', true]]) {
+  $(id).onclick = () => {
+    const tab = openTab();
+    if (!previewFormat(tab?.file)) return;
+    tab.preview = enabled;
+    updateFileView(tab);
+  };
+}
+
 function renderEditorChrome() {
   const current = openTab();
   $('editor-tabs').replaceChildren(...[...tabs.values()].filter((tab) => tab.project === editorProject).map((tab) => {
@@ -3740,7 +3783,7 @@ function renderEditorChrome() {
   }));
   $('save').disabled = !isDirty(current) || !!current?.saving;
   $('file-reload').disabled = !current || !!current.saving;
-  $('code-editor').hidden = !current;
+  updateFileView(current);
   $('editor-empty').hidden = !!current;
   $('breadcrumbs').hidden = !current;
   const crumb = [];

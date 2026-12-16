@@ -193,6 +193,7 @@ async function open() {
     preview,
     terminals: createTerminals(),
     trayAvailable: true,
+    onTurnCompleted: () => shell.beep(),
     checkUpdates: () => checkForUpdates?.() ?? 'unavailable',
     exampleDir: app.isPackaged ? path.join(process.resourcesPath, 'example') : undefined,
   });

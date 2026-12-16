@@ -1,4 +1,8 @@
 const english = {
+  'Kaynak': 'Source',
+  'Önizleme': 'Preview',
+  'HTML dosya önizlemesi': 'HTML file preview',
+  'XML ayrıştırılamadı.': 'Could not parse the XML.',
   'Güncellemeleri denetle': 'Check for updates',
   'Güncellemeler denetleniyor…': 'Checking for updates…',
   'Konsey güncel.': 'Konsey is up to date.',

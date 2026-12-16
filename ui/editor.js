@@ -4,7 +4,7 @@ const words = /^(?:const|let|var|export|default|import|from|as|function|return|c
 const literals = /^(?:true|false|null|undefined|None|True|False|nil|self|this)$/;
 const flavors = {
   js: 'JavaScript', mjs: 'JavaScript', cjs: 'JavaScript', jsx: 'JavaScript', ts: 'TypeScript', tsx: 'TypeScript', py: 'Python',
-  css: 'CSS', scss: 'SCSS', html: 'HTML', htm: 'HTML', json: 'JSON', jsonc: 'JSON', md: 'Markdown', mdx: 'Markdown',
+  css: 'CSS', scss: 'SCSS', html: 'HTML', htm: 'HTML', xml: 'XML', json: 'JSON', jsonc: 'JSON', md: 'Markdown', markdown: 'Markdown', mdx: 'Markdown',
   rs: 'Rust', go: 'Go', cs: 'C#', cpp: 'C++', c: 'C', h: 'C', java: 'Java', sh: 'Shell', ps1: 'PowerShell', toml: 'TOML', yml: 'YAML', yaml: 'YAML',
 };
 

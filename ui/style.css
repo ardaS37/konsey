@@ -174,6 +174,7 @@ svg.icon { width: 16px; height: 16px; flex: none; vertical-align: middle; }
 .worker-monitor-title small, .worker-empty { color: var(--sub); }
 .worker-empty { margin: 10px; font-size: 11px; }
 .worker-job { padding: 7px 10px; border-bottom: 1px solid var(--line); min-width: 0; }
+.worker-job-can-split > header { cursor: pointer; }
 .worker-job > header { display: flex; min-width: 0; align-items: center; gap: 5px; }
 .worker-identity { flex: 1; min-width: 0; }
 .worker-identity > * { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
@@ -386,6 +387,16 @@ button.visualization-link:hover { background: var(--theme-hover); }
 .resizer:hover, .resizer.dragging { background: #9c684e; }
 .editor-area { background: #12141a; }
 .right-view { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.file-view-controls { display: flex; gap: 5px; flex: none; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.file-view-controls button[aria-pressed='true'] { color: var(--accent); border-color: var(--accent); }
+.file-preview { flex: 1; min-height: 0; overflow: auto; background: var(--surface); }
+.markdown-file-preview { padding: 12px 20px; line-height: 1.55; overflow-wrap: anywhere; }
+.markdown-file-preview pre { overflow: auto; padding: 10px; background: var(--raised); }
+.html-file-preview { display: block; width: 100%; height: 100%; border: 0; background: white; }
+.xml-preview { padding: 12px; font: 12px/1.55 var(--mono); overflow-wrap: anywhere; }
+.xml-preview details > :not(summary) { margin-inline-start: 14px; }
+.xml-preview summary { color: var(--accent); cursor: pointer; }
+.xml-preview pre { white-space: pre-wrap; }
 .right-tabs { display: inline-flex; gap: 5px; min-width: 0; align-items: stretch; height: 100%; }
 .right-tabs button { display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border-bottom: 2px solid transparent; color: var(--sub); font-size: 11.5px; font-weight: 600; }
 .right-tabs button:hover { color: var(--text); }

@@ -42,6 +42,7 @@ const staticFiles = {
   '/themes.css': ['themes.css', 'text/css; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/editor.js': ['editor.js', 'text/javascript; charset=utf-8'],
+  '/file-preview.js': ['file-preview.js', 'text/javascript; charset=utf-8'],
   '/i18n.js': ['i18n.js', 'text/javascript; charset=utf-8'],
   '/inspector.js': ['inspector.js', 'text/javascript; charset=utf-8'],
   '/markdown.js': ['markdown.js', javascript],
@@ -121,7 +122,7 @@ function validImages(image, photos) {
 export async function startServer({
   dataDir = defaultDataDir, exampleDir = path.join(here, 'example'), port = 0,
   runner = runAgent, catalog = getCatalog, usage = getProviderUsage, claudeContext = getClaudeContext, folderPicker = pickFolder,
-  installPlugin = installProviderPlugin, openProjectItem, openObsidian, desktopTools = {}, preview, terminals, secretStorage, temporarySecrets, trayAvailable = false, checkUpdates,
+  installPlugin = installProviderPlugin, openProjectItem, openObsidian, desktopTools = {}, preview, terminals, secretStorage, temporarySecrets, trayAvailable = false, checkUpdates, onTurnCompleted,
 } = {}) {
   const state = await openState(dataDir, exampleDir);
   const openCode = openCodeSettings(dataDir, secretStorage, temporarySecrets);
@@ -604,6 +605,9 @@ export async function startServer({
           const turnPrompt = changedAuth && fallbackHistory ? `${fallbackHistory}\n\n${prompt}` : prompt;
           const status = await runner({ cwd, provider, prompt: turnPrompt, conversation: api ? conversation?.map(({ role, content }) => ({ role, content })) : undefined, model, effort, mode, resume: changedAuth ? '' : resume, fork, fallbackHistory, emit, ask, setSteer, signal: controller.signal, settings, image, photos, goal, resumeGoal: resumeGoal === true, locale, mcpUrl: endpoint ? `${origin}${mcpRoute}` : '', launch });
           emit('done', { status });
+          if (status === 'completed' && !controller.signal.aborted) {
+            try { onTurnCompleted?.(); } catch { /* Keep desktop notification errors out of the turn. */ }
+          }
         } catch (error) {
           emit('error', { message: translate(locale, error.message) });
         } finally {
