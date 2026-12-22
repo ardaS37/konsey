@@ -2973,7 +2973,8 @@ function renderConnections() {
     label.append(el('code', '', provider.login));
     return el('div', 'connection-row', providerIcon(id), label, copy);
   }), externalRow('Microsoft Copilot', 'monitor', externalLink('https://copilot.microsoft.com/', t('Tarayıcıda aç'))),
-    externalRow('NotebookLM', 'file', notebook), externalRow('Obsidian', 'folder', obsidian));
+    externalRow('NotebookLM', 'file', notebook), externalRow('Obsidian', 'folder', obsidian),
+    externalRow('Google Colab CLI', 'terminal', externalLink('https://github.com/googlecolab/google-colab-cli', t('Colab CLI kurulum kılavuzu'))));
 }
 
 function refreshOpenCodeCatalog(project, force = false) {

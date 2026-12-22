@@ -152,13 +152,13 @@ export function bindTerminal({ request, query, el, button, icon, option, toast }
     await refresh();
     if (!visible) { if (focusToggle) toggle.focus(); return; }
     if (panel.hidden) return;
-    if (!profiles) {
-      try {
-        ({ profiles } = await request(route()));
-        profile.replaceChildren(...profiles.map(({ id, name }) => option(id, name)));
-        render();
-      } catch (error) { toast(error.message); }
-    }
+    try {
+      const previousProfile = profile.value;
+      ({ profiles } = await request(route()));
+      profile.replaceChildren(...profiles.map(({ id, name }) => option(id, name)));
+      if (profiles.some(({ id }) => id === previousProfile)) profile.value = previousProfile;
+      render();
+    } catch (error) { toast(error.message); }
     if (!panel.hidden) (active()?.terminal ?? profile).focus();
   }
 

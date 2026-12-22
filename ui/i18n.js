@@ -1,4 +1,5 @@
 const english = {
+  'Colab CLI kurulum kılavuzu': 'Colab CLI setup guide',
   'Kaynak': 'Source',
   'Önizleme': 'Preview',
   'HTML dosya önizlemesi': 'HTML file preview',
