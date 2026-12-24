@@ -75,6 +75,7 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm run check
+          npm run test:council
           node --test example/src/format.test.js
           npm run dist:${{ matrix.target }}
 
@@ -92,7 +93,11 @@ jobs:
           $destination = Join-Path $env:RUNNER_TEMP 'Konsey'
           $process = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$destination" -PassThru -Wait -WindowStyle Hidden
           if ($process.ExitCode -ne 0) { throw "Installer exited with code $($process.ExitCode)" }
-          node .github/scripts/smoke-installer.mjs (Join-Path $destination 'Konsey.exe')
+          $application = Get-Item (Join-Path $destination 'Konsey.exe')
+          if ($application.VersionInfo.FileDescription -ne 'Konsey' -or $application.VersionInfo.ProductName -ne 'Konsey') {
+            throw "Windows executable is missing Konsey product metadata."
+          }
+          node .github/scripts/smoke-installer.mjs $application.FullName
 
       - uses: actions/upload-artifact@v6
         with:

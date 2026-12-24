@@ -467,6 +467,92 @@ function renderWorkerMonitor() {
   select.value = leader?.id || '';
   select.disabled = !!leader && busy.has(leader.id);
   $('orchestrator-team').disabled = !leader || busy.has(leader.id);
+function councilDialog() {
+  const workspace = currentWorkspace();
+  const route = { project: workspace.id, team: workspace.teamId };
+  openDialog(t('Konsey yazışmaları'), (body) => {
+    const status = el('p', 'council-status');
+    status.setAttribute('role', 'status');
+    const messages = el('div', 'council-records');
+    const decisions = el('div', 'council-records');
+    const older = button('secondary-button', '', t('Eski mesajları göster'));
+    const latest = button('secondary-button', '', t('Son mesajları göster'));
+    older.hidden = true;
+    latest.hidden = true;
+    const recipient = el('select', '', option('team', t('Tüm ekip')));
+    const input = el('textarea');
+    input.rows = 2;
+    input.maxLength = 4000;
+    input.required = true;
+    const send = button('button-primary', '', t('Gönder'));
+    send.type = 'submit';
+    send.disabled = true;
+    const form = el('form', 'council-compose', field(t('Alıcı'), recipient), field(t('Mesaj'), input), send);
+    body.append(status, form, el('h3', '', t('Mesajlar')), messages, el('div', 'dialog-actions', older, latest), el('h3', '', t('Kararlar')), decisions);
+    let cursor, timer, reading = false, posting = false, signature;
+    const panel = $('dialog');
+    const opened = () => panel.open && body.isConnected;
+    panel.addEventListener('close', () => clearTimeout(timer), { once: true });
+    const label = (id, members) => id === 'team' ? t('Tüm ekip') : id === 'human' ? t('Kullanıcı') : members.find((member) => member.id === id)?.name ?? id;
+    async function refresh(before) {
+      if (reading || !opened()) return;
+      reading = true;
+      clearTimeout(timer);
+      older.disabled = true;
+      try {
+        const data = await request(query('council', before ? { ...route, before } : route));
+        if (!opened()) return;
+        status.textContent = '';
+        const snapshot = JSON.stringify(data);
+        if (snapshot !== signature) {
+          signature = snapshot;
+          cursor = data.before;
+          const previous = recipient.value;
+          recipient.replaceChildren(option('team', t('Tüm ekip')), ...data.members.filter(({ id }) => id !== 'human').map(({ id, name }) => option(id, name)));
+          if ([...recipient.options].some(({ value }) => value === previous)) recipient.value = previous;
+          messages.replaceChildren(...[...data.messages].reverse().map((entry) => el('article', 'council-record',
+            el('strong', '', `${entry.from.id === 'human' ? t('Kullanıcı') : entry.from.name} → ${label(entry.to, data.members)}`),
+            el('time', '', new Date(entry.at).toLocaleString(getLocale())), el('p', '', entry.message))));
+          if (!data.messages.length) messages.append(el('p', '', t('Henüz mesaj yok.')));
+          const statuses = { pending: 'Oylama sürüyor', agreed: 'Anlaşıldı', rejected: 'Reddedildi', withdrawn: 'Geri çekildi' };
+          decisions.replaceChildren(...data.decisions.map((entry) => el('article', 'council-record',
+            el('strong', '', entry.title), el('small', '', `${t(statuses[entry.status])} · ${entry.author.name}`), el('p', '', entry.proposal),
+            ...entry.voters.map((id) => {
+              const vote = Object.hasOwn(entry.votes, id) ? entry.votes[id] : null;
+              return el('small', '', `${label(id, data.members)} · ${t(vote?.vote === 'approve' ? 'Onayladı' : vote ? 'Reddetti' : 'Oy bekleniyor')}${vote?.reason ? ` · ${vote.reason}` : ''}`);
+            }))));
+          if (!data.decisions.length) decisions.append(el('p', '', t('Henüz karar önerisi yok.')));
+        }
+        older.hidden = !cursor;
+        latest.hidden = !before;
+        send.disabled = posting;
+      } catch (error) {
+        if (opened()) status.textContent = error.message;
+      } finally {
+        reading = false;
+        older.disabled = false;
+        if (opened() && !before) timer = setTimeout(() => refresh(), 3500);
+      }
+    }
+    older.onclick = () => refresh(cursor);
+    latest.onclick = () => refresh();
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      if (posting || !input.value.trim()) return;
+      posting = true;
+      send.disabled = true;
+      try {
+        await request(query('council', route), { method: 'POST', body: { to: recipient.value, message: input.value } });
+        input.value = '';
+        await refresh();
+      } catch (error) { if (opened()) status.textContent = error.message; }
+      finally { posting = false; send.disabled = false; }
+    };
+    const saved = saveView(true);
+    void saved.then(() => refresh());
+  });
+}
+
   const focused = monitor.contains(document.activeElement) ? document.activeElement : null;
   const jobs = orchestration.jobs.filter((job) => job.leaderId === leader?.id && (job.branchId || 'main') === activeBranch(leader));
   const recent = [...jobs.filter(workingJob).reverse(), ...jobs.filter((job) => !workingJob(job)).slice(-12).reverse()];
@@ -1632,7 +1718,10 @@ async function submit(agent, handoff) {
   };
   try {
     const chromeTab = attachedChrome(agent)?.id ?? '';
-    const response = await request('turn', { method: 'POST', raw: true, signal: stream.signal, body: { id: agent.id, turn, provider: agent.provider, project: agent.project, prompt, conversation, model: agent.model, effort: activeEffort(agent), mode, resume: delegatedBy ? '' : agent.resume, resumeAuth: agent.resumeAuth, fork, fallbackHistory: fork || (antigravityResume && !agent.transferHistory) ? priorConversation : undefined, options: { ...profile(agent), fastMode: fastModeOn(agent), chromeTab, workers: team }, image, photos, goal, resumeGoal } });
+    const councilReady = usesWorkspaceBridge(agent.provider) && await saveRunWorkspace(workspace, true);
+    const response = await request('turn', { method: 'POST', raw: true, signal: stream.signal, body: { id: agent.id, turn, provider: agent.provider, project: agent.project,
+      ...(councilReady && { workspaceProject: workspace.id, workspaceTeam: workspace.teamId }),
+      prompt, conversation, model: agent.model, effort: activeEffort(agent), mode, resume: delegatedBy ? '' : agent.resume, resumeAuth: agent.resumeAuth, fork, fallbackHistory: fork || (antigravityResume && !agent.transferHistory) ? priorConversation : undefined, options: { ...profile(agent), fastMode: fastModeOn(agent), chromeTab, workers: team }, image, photos, goal, resumeGoal } });
     if (run.stopRequested) stopTurn(agent);
     let buffer = '';
     for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
@@ -4022,6 +4111,7 @@ async function init() {
     if (firstFile) {
       const dirs = firstFile.split('/').slice(0, -1);
       dirs.forEach((_, index) => expanded.add(keyFor(editorProject, dirs.slice(0, index + 1).join('/'))));
+  $('council-board').onclick = councilDialog;
     }
     refreshTree();
     refreshCatalogs();

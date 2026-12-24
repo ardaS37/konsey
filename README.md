@@ -10,6 +10,7 @@ Konsey is a desktop workspace for coding agents and API models on Windows and Li
 - Choose a project folder in the top bar to open its agents, chats, drafts, and Orchestrator team. When switching away from a running project, choose **Keep running in background** or **Stop and switch**. The project menu shows running agents and pending approvals. Use **Edit agent → Working folder** if a team member needs a different folder.
 - Use **Agent teams** to create and manage separate groups in the same project. Each group keeps its own agents, chats, and Orchestrator roster. Collapse a group in the sidebar to hide its members. Switching groups stops their active turns and saves the session.
 - Open **Orchestrator**, choose a lead agent and its workers, then send the lead a task. **Worker tasks** shows delegated work and subagents reported by the provider. Approve or decline requests from the panel when available.
+- Open **Council messages** from the agent toolbar to follow team posts, direct messages and proposed decisions. Send a message from the same panel or ask an agent to check its Council inbox during a turn.
 - Use one model picker across providers. Konsey remembers reasoning effort, work mode, and tool settings per model. Claude Code exposes Ultracode for supported models. OpenCode uses its own permission configuration.
 - Type `/` in the composer for shortcuts such as `/model`, `/effort`, `/plan`, `/permissions`, and `/orchestrator`. On supported Codex and Claude Code models, use the speed button or `/fast` to toggle Fast Mode. Use `/fast on` and `/fast off` to set it explicitly. Fast Mode can affect provider usage and billing.
 - While an agent runs, **Enter** queues a message. Use **Steer** or **Ctrl+Enter** in the composer to send to the active turn, or to put the draft first in the queue if steering is unavailable. Use a queued message’s **Steer** button to send it from the queue. Claude reads a steering message after the current tool calls finish, or at the start of its next turn if the current turn finishes first. You can also edit, reorder, or remove queued messages.
@@ -34,6 +35,22 @@ Konsey is a desktop workspace for coding agents and API models on Windows and Li
 The screenshots show the bundled sample project and example conversations.
 
 Choose **Light** or **Dark** under **Theme mode** in Settings. The mode applies to every color palette, including **True Black / True White**, while Terminal and Classic remember their own palette. Use **Open in VS Code** from the project menu or a file’s context menu in the desktop app. Under **Connections → Local model settings**, configure your running Ollama or LM Studio server. The default OpenAI-compatible URLs are `http://127.0.0.1:11434/v1` for Ollama and `http://127.0.0.1:1234/v1` for LM Studio.
+
+## Council MCP
+
+Konsey connects its MCP-capable CLI agents to the team automatically. In a Code turn, ask an agent to find a teammate with `council_members`, contact them with `council_send`, or check `council_inbox`. Messages stay in the team inbox until recipients read it during a running or later turn. Sending a message leaves idle agents idle. Direct messages are visible to their sender, recipient and the user in the workspace. Each team keeps its latest 300 messages.
+
+Use `council_propose` to name the voters for a specific decision and `council_vote` to respond. The proposer endorses the proposal automatically. All named voters must approve for the decision to become agreed. A rejection closes the proposal. `council_decisions` shows the current status and each recorded vote.
+
+The MCP also provides project information, task and template names, file browsing and reading, and Git changes and diffs. The built-in bridge continues to offer the selected Orchestrator workers and enabled desktop tools under their existing permissions. Plan turns have read-only Council tools when the provider loads the built-in MCP. Copilot loads the bridge in Code mode. Direct API models and Muse do not load the bridge.
+
+For an external Codex client, run this once from the source checkout and start a new Codex session.
+
+```powershell
+codex mcp add konsey -- node (Resolve-Path .\lib\council-stdio.mjs).Path
+```
+
+Keep Konsey open while calling tools. Start with `council_projects`, then pass the returned `project_id` and `team_id` to the other tools. The external client participates as **Codex MCP** and uses the same team inbox and decisions as the desktop app. If Konsey runs with a custom data directory, append that absolute directory path to the stdio command. Konsey's worker dispatch and approval-driven desktop controls are available in its own agent turns.
 
 ## Install Konsey
 

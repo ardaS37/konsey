@@ -1,16 +1,17 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import { mkdir, readFile, realpath, stat } from 'node:fs/promises';
 import http from 'node:http';
 import { createRequire } from 'node:module';
-import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { collect } from './lib/process.mjs';
 import { changes, fileDiff, git } from './lib/diff.mjs';
 import { createAgentTools } from './lib/agent-tools.mjs';
+import { councilInstructions, createCouncilTools, externalMember, openCouncil } from './lib/council.mjs';
+import { defaultDataDir, mcpConnectionFile } from './lib/data-dir.mjs';
+import { mcpEndpoint } from './lib/mcp.mjs';
 import { apiProviders } from './lib/api-providers.mjs';
 import { importSkill, parseMcp } from './lib/integrations.mjs';
 import { mediaSettings } from './lib/media-settings.mjs';
@@ -29,13 +30,7 @@ const domPurifyDist = path.dirname(resolvePackage('dompurify'));
 const xtermRoot = path.dirname(path.dirname(resolvePackage('@xterm/xterm')));
 const xtermFitDist = path.dirname(resolvePackage('@xterm/addon-fit'));
 const javascript = 'text/javascript; charset=utf-8';
-const linux = process.platform === 'linux';
-const localDataRoot = linux ? os.homedir() : process.env.LOCALAPPDATA || os.homedir();
-const xdgDataRoot = process.env.XDG_DATA_HOME;
-const dataPath = linux ? path.join(xdgDataRoot && path.isAbsolute(xdgDataRoot) ? xdgDataRoot : path.join(localDataRoot, '.local', 'share'), 'konsey') : path.join(localDataRoot, 'Konsey');
-const legacyDataPaths = (linux ? ['Konsey', 'Tezgah', 'Eksen'] : ['Tezgah', 'Eksen']).map((name) => path.join(localDataRoot, name));
-export const defaultDataDir = process.env.KONSEY_DATA_DIR || process.env.TEZGAH_DATA_DIR || process.env.EKSEN_DATA_DIR ||
-  [dataPath, ...legacyDataPaths].find((candidate) => existsSync(candidate)) || dataPath;
+export { defaultDataDir };
 const staticFiles = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
@@ -125,6 +120,7 @@ export async function startServer({
   installPlugin = installProviderPlugin, openProjectItem, openObsidian, desktopTools = {}, preview, terminals, secretStorage, temporarySecrets, trayAvailable = false, checkUpdates, onTurnCompleted,
 } = {}) {
   const state = await openState(dataDir, exampleDir);
+  const council = openCouncil(dataDir, state);
   const openCode = openCodeSettings(dataDir, secretStorage, temporarySecrets);
   const media = mediaSettings(dataDir, secretStorage, temporarySecrets);
   const nativeAuth = agentAuth(dataDir, media);
@@ -134,6 +130,7 @@ export async function startServer({
   const research = researchIntegrations(dataDir);
   const researchSummary = (settings) => ({ ...settings, canOpenObsidian: !!openObsidian });
   const token = randomBytes(32).toString('hex');
+  const mcpToken = randomBytes(32).toString('hex');
   const active = new Map();
   const catalogCache = new Map();
   const usageReports = new Map();
@@ -142,6 +139,20 @@ export async function startServer({
     ? `${provider}:${launch.credential.kind}:${createHash('sha256').update(launch.credential.key).digest('hex')}` : provider;
   const saving = new Set();
   const mcp = new Map();
+  const externalTools = createCouncilTools({
+    council, state, id: externalMember.id, writable: true,
+    getScope: ({ project_id, team_id }) => ({ room: council.scope(project_id, team_id), project: state.project(project_id) }),
+    discover: () => ({
+      activeProject: state.snapshot().view?.editorProject ?? 'demo',
+      projects: state.snapshot().projects.map(({ id, name }) => {
+        const workspace = state.workspace(id);
+        return { id, name, activeTeam: workspace?.teamId ?? 'default',
+          teams: (workspace?.teamList ?? [{ id: 'default', name: 'Default' }]).map(({ id, name }) => ({ id, name })) };
+      }),
+    }),
+  });
+  const externalMcp = mcpEndpoint('konsey', externalTools.tools, externalTools.call,
+    `${councilInstructions} Call council_projects, then pass project_id and team_id to other tools.`);
   let host, origin;
   const getLocale = () => normalizeLocale(state.snapshot().view?.locale);
   const rememberUsage = (provider, windows, merge = false) => {
@@ -167,7 +178,8 @@ export async function startServer({
     try {
       if (request.headers.host !== host || (request.headers.origin && request.headers.origin !== origin)) throw failure('Bu yerel adres kullanılamıyor.', 403);
       if (route.startsWith('/mcp/')) {
-        const endpoint = mcp.get(route);
+        const endpoint = route === '/mcp/council'
+          ? request.headers.authorization === `Bearer ${mcpToken}` && externalMcp : mcp.get(route);
         if (!endpoint || request.headers.origin) throw failure('Araç oturumu bulunamadı.', 404);
         if (method !== 'POST') { response.writeHead(405, { Allow: 'POST' }); response.end(); return; }
         const result = await endpoint(await parseBody(request));
@@ -218,6 +230,13 @@ export async function startServer({
         await state.updateWorkspace(query.get('project'), await parseBody(request, 6_000_000));
         return json(response, { saved: true });
       }
+      if (route === '/api/council' && ['GET', 'POST'].includes(method)) {
+        const room = council.scope(query.get('project'), query.get('team'));
+        if (method === 'GET') return json(response, await council.board(room, 'human', {
+          limit: 30, before: query.get('before') ?? undefined,
+        }));
+        return json(response, await council.send(room, 'human', await parseBody(request, 32_000)));
+      }
       if (route === '/api/team' && method === 'GET') return json(response, { team: state.team(query.get('project'), query.get('team')) });
       if (route === '/api/branch' && ['GET', 'PUT'].includes(method)) {
         const key = ['project', 'team', 'agent', 'branch'].map((part) => query.get(part));
@@ -250,12 +269,16 @@ export async function startServer({
       }
       if (route === '/api/project' && method === 'DELETE') {
         const id = query.get('project');
-        if ([...active.values()].some((run) => run.project === id)) throw failure('Stop the running agents before removing this project.', 409);
+        if ([...active.values()].some((run) => run.project === id || run.workspaceProject === id)) throw failure('Stop the running agents before removing this project.', 409);
         await state.remove(id);
+        await council.remove(id);
         return json(response, { ok: true });
       }
       if (route === '/api/team' && method === 'DELETE') {
-        await state.removeTeam(query.get('project'), query.get('team'));
+        const project = query.get('project'), team = query.get('team');
+        if ([...active.values()].some((run) => run.workspaceProject === project && run.workspaceTeam === team)) throw failure('Stop the running agents before removing this team.', 409);
+        await state.removeTeam(project, team);
+        await council.remove(project, team);
         return json(response, { ok: true });
       }
       if (route === '/api/conversations/search' && method === 'GET') {
@@ -509,7 +532,7 @@ export async function startServer({
         return json(response, { ok: true });
       }
       if (route === '/api/turn' && method === 'POST') {
-        const { id, turn, provider, project, prompt, conversation, model, effort, mode, resume, resumeAuth, options, image, photos, goal, resumeGoal, fork, fallbackHistory } = await parseBody(request);
+        const { id, turn, provider, project, workspaceProject, workspaceTeam, prompt, conversation, model, effort, mode, resume, resumeAuth, options, image, photos, goal, resumeGoal, fork, fallbackHistory } = await parseBody(request);
         const effortPattern = provider === 'opencode' ? /^[a-z0-9_-]{0,50}$/i : /^(|none|minimal|low|medium|high|xhigh|max)$/;
         const validEffort = typeof effort === 'string' && (effortPattern.test(effort) || (provider === 'muse' && effort === 'ultra'));
         if (!/^[\w-]{1,100}$/.test(id) || !Object.hasOwn(providers, provider) || typeof prompt !== 'string' || !prompt.trim() || prompt.length > 110_000 ||
@@ -534,6 +557,7 @@ export async function startServer({
           workerIds.add(worker.id);
         }
         const settings = {
+          council: workspaceProject !== undefined && workspaceTeam !== undefined,
           permissions, ultracode: provider === 'claude' && options?.ultracode === true,
           fastMode: (provider === 'codex' || provider === 'claude') && options?.fastMode === true,
           browser: mode === 'code' && options?.browser === true,
@@ -544,6 +568,11 @@ export async function startServer({
           externalMcp: state.mcp(project, provider),
         };
         const cwd = state.project(project).root;
+        const teamContext = workspaceProject === undefined && workspaceTeam === undefined ? null : () => {
+          const room = council.scope(workspaceProject, workspaceTeam);
+          if (!room.members.some((member) => member.id === id && member.project === project && member.provider === provider)) throw failure('Agent is not registered in this team.', 403);
+          return { room, project: state.project(project) };
+        };
         const launch = await providerLaunch(provider);
         state.project(project);
         const authMode = provider === 'antigravity' ? (launch?.credential ? 'apiKey' : 'local') : undefined;
@@ -562,7 +591,7 @@ export async function startServer({
           entry.steer = null;
           for (const reply of approvals.values()) reply(false);
         };
-        const entry = { turn, project, abort, approvals, done, steer: null };
+        const entry = { turn, project, workspaceProject, workspaceTeam, abort, approvals, done, steer: null };
         active.set(id, entry);
         response.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' });
         response.flushHeaders();
@@ -598,8 +627,9 @@ export async function startServer({
         const ask = (details, cancellation) => awaitReply('approval', details, cancellation);
         const delegate = (details) => awaitReply('delegate', details);
         const mcpRoute = `/mcp/${randomBytes(32).toString('hex')}`;
+        const scopedTools = teamContext && createCouncilTools({ council, state, id, signal: controller.signal, getScope: teamContext, writable: mode === 'code' });
         const endpoint = !api && provider !== 'muse' && createAgentTools({ options: settings, desktopTools, ask, delegate, signal: controller.signal, id, locale,
-          permissionPrompt: provider === 'claude', approveClaudeTools: mode === 'code' && permissions !== 'full' });
+          council: scopedTools, permissionPrompt: provider === 'claude', approveClaudeTools: mode === 'code' && permissions !== 'full' });
         if (endpoint) mcp.set(mcpRoute, endpoint);
         try {
           const turnPrompt = changedAuth && fallbackHistory ? `${fallbackHistory}\n\n${prompt}` : prompt;
@@ -634,6 +664,9 @@ export async function startServer({
   });
   host = `127.0.0.1:${server.address().port}`;
   origin = `http://${host}`;
+  await writeAtomic(mcpConnectionFile(dataDir), JSON.stringify({ url: `${origin}/mcp/council`, token: mcpToken })).catch((error) => {
+    console.error('Could not publish the local Konsey MCP connection.', error.code);
+  });
   return {
     server, url: `${origin}/#${token}`, getLocale,
     keepInTray: () => trayAvailable && state.snapshot().view?.appearance?.keepInTray === true,
@@ -643,7 +676,7 @@ export async function startServer({
       for (const entry of turns) entry.abort();
       const stopped = new Promise((resolve) => server.close(resolve));
       server.closeAllConnections();
-      await Promise.all([stopped, state.flush().catch(() => {}), Promise.race([
+      await Promise.all([stopped, state.flush().catch(() => {}), council.flush(), Promise.race([
         Promise.all(turns.map(({ done }) => done)), delay(5000, null, { ref: false }),
       ])]);
     },
